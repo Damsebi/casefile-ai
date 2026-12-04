@@ -1,0 +1,24 @@
+{
+  "name": "casefile-ai",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=22" },
+  "scripts": {
+    "build": "node scripts/build-widget.mjs",
+    "prestart": "npm run build",
+    "start": "node scripts/start.mjs",
+    "start:local": "npm run build && node src/server.mjs",
+    "test": "npm run build && node --test test/mcp.test.mjs test/start.test.mjs",
+    "test:widget": "npm run build && node --test test/widget.test.mjs"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/ext-apps": "1.7.5",
+    "@modelcontextprotocol/sdk": "1.32.2",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.2",
+    "playwright-core": "1.65.2"
+  }
+}

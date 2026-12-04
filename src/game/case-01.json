@@ -1,0 +1,50 @@
+{
+  "id": "case-01",
+  "version": "0.1",
+  "scene": {
+    "title": "닫힌 전시실의 인장",
+    "location": { "id": "exhibition-room", "name": "전시실" },
+    "briefing": "마감 점검 중 기념 인장이 사라졌습니다. 조사 시간대는 17:55~18:07입니다. 출입문은 하나이며 한 번에 한 사람만 들어갈 수 있습니다.",
+    "terminal": { "id": "access-terminal", "name": "출입 단말" },
+    "npc": { "id": "minjae", "name": "민재", "role": "설치 담당" }
+  },
+  "records": {
+    "E02": {
+      "kind": "observation",
+      "title": "실명 출입 기록",
+      "source": "출입 단말",
+      "text": "전시실 입퇴실 기록 (본인 확인 완료)\n윤서 17:58 입실 · 18:02 퇴실\n민재 18:03 입실 · 18:06 퇴실\n점검 구간 단말 상태 정상",
+      "acquiredBy": "출입 단말 조사"
+    },
+    "E04": {
+      "kind": "statement",
+      "title": "민재의 최초 행적 진술",
+      "source": "민재",
+      "text": "그 시간에는 전시실에 들어가지 않았어요",
+      "acquiredBy": "민재에게 행적 질문"
+    },
+    "E05": {
+      "kind": "statement",
+      "title": "민재의 번복 진술",
+      "source": "민재",
+      "text": "18시 03분에 들어갔고, 18시 04분쯤 받침대 옆에 있었어요",
+      "acquiredBy": "민재에게 기록과 입실 주장 제시"
+    }
+  },
+  "dialogue": {
+    "sealDuringVisit": {
+      "beforeAdmission": "인장이 거기 있었는지는 제가 답할 수 없어요.",
+      "afterAdmission": "받침대 옆에 있었던 건 맞아요. 인장에 대해서는 더 할 말 없어요."
+    }
+  },
+  "rules": {
+    "inspectRecordId": "E02",
+    "initialStatementId": "E04",
+    "challenge": {
+      "claimId": "C01_ENTERED",
+      "entryTime": "18:03",
+      "evidenceId": "E02",
+      "statementId": "E05"
+    }
+  }
+}

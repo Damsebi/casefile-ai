@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>전시실 조사</title>
+  <!-- styles -->
+</head>
+<body>
+  <main class="casefile">
+    <header class="case-header">
+      <h1 id="case-title">전시실 조사</h1>
+      <p id="briefing"></p>
+    </header>
+    <div class="workspace">
+      <section class="scene" aria-labelledby="location">
+        <div class="room" aria-hidden="true">
+          <div class="wall-art art-left"></div>
+          <div class="wall-art art-right"></div>
+          <div class="door"></div>
+          <div class="plinth"></div>
+        </div>
+        <h2 id="location" class="location">전시실</h2>
+        <button type="button" id="terminal" class="hotspot" disabled>
+          <span class="reader" aria-hidden="true"></span>
+          <span id="terminal-name">출입 단말</span>
+          <span id="terminal-state" class="hotspot-state">조사하기</span>
+        </button>
+        <div class="person">
+          <div class="portrait" aria-hidden="true"><span></span></div>
+          <div class="nameplate"><strong id="npc-name">민재</strong><span id="npc-role">설치 담당</span></div>
+        </div>
+      </section>
+      <section class="notes" aria-labelledby="notes-title">
+        <h2 id="notes-title">수사 노트 <span id="note-count" aria-label="자료 수">0</span></h2>
+        <p id="empty-notes" class="muted">확보한 자료가 없습니다.</p>
+        <ol id="notebook" aria-live="polite"></ol>
+      </section>
+    </div>
+    <section class="evidence" aria-labelledby="evidence-title">
+      <div>
+        <h2 id="evidence-title">다음 질문에 제시할 증거</h2>
+        <p id="evidence-hint" class="muted">출입 단말에서 자료를 확보하세요.</p>
+      </div>
+      <button type="button" id="evidence" aria-pressed="false" hidden></button>
+    </section>
+    <footer>
+      <p id="status" role="status">전시실을 여는 중입니다.</p>
+      <p id="connection" role="status" hidden></p>
+    </footer>
+  </main>
+  <template id="note-template">
+    <li class="note">
+      <div class="note-heading"><span class="note-id"></span><strong class="note-title"></strong></div>
+      <p class="note-source"></p>
+      <p class="note-text"></p>
+    </li>
+  </template>
+  <!-- script -->
+</body>
+</html>

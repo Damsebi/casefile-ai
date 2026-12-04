@@ -1,2 +1,51 @@
 # casefile-ai
-AI-powered 2D mystery game with evidence-based investigation and stateful NPC dialogue.
+
+「닫힌 전시실의 인장」 v0.1의 첫 조사 구간을 실행하는 ChatGPT MCP App입니다. 전시실의 출입 단말을 조사해 기록을 얻고, 채팅에서 민재에게 질문하고, 증거를 제시해 진술의 변화를 확인합니다.
+
+## 로컬 실행
+
+Node.js 22 이상에서 실행합니다. 터널 설정은 [시작하기](시작하기.md)의 안내에 따라 `.env.local`에 한 번 입력합니다. Windows PowerShell에서는 `npm.cmd`를 사용합니다.
+
+```powershell
+npm.cmd ci
+npm.cmd start
+```
+
+`npm.cmd ci`는 의존성을 처음 설치할 때 실행합니다. 이후 `npm.cmd start`가 위젯을 빌드하고 MCP 서버와 터널을 함께 켭니다. `casefile-ai tunnel ready`가 나오면 웹 ChatGPT를 열 수 있습니다. 서버 주소는 `http://127.0.0.1:8787/mcp`입니다. 터널 설정 없이 로컬에서만 실행할 때는 `npm.cmd run start:local`을 사용합니다. 세션은 단일 프로세스 메모리에 저장됩니다.
+
+## ChatGPT에 연결
+
+1. ChatGPT 워크스페이스에 연결된 Secure MCP Tunnel과 `tunnel-client`를 준비합니다. `.env.local`의 `CASEFILE_TUNNEL_ID`와 `CASEFILE_TUNNEL_KEY`를 설정하고 `npm.cmd start`를 실행합니다. 런타임 키는 터널 프로세스의 환경 변수로 전달됩니다. [Secure MCP Tunnel 가이드](https://developers.openai.com/api/docs/guides/secure-mcp-tunnels)
+2. [ChatGPT Plugins](https://chatgpt.com/plugins)에서 `+` → **Add custom MCP server**를 선택합니다. **Connection**에서 **Tunnel**을 선택하고 같은 터널을 지정합니다. 이미 접근 가능한 HTTPS 프록시가 있다면 `/mcp`를 포함한 URL을 사용할 수 있습니다. 프록시가 로컬 MCP 서버로 전달하는 Host는 `127.0.0.1` 또는 `localhost`여야 합니다.
+3. 이 프로토타입의 MCP 서버는 OAuth를 사용하지 않습니다. 비공개 연결에서 인증 옵션을 **No authentication**으로 설정하고 **Create as a plugin**을 선택합니다. 도구를 확인하고 앱을 설치합니다. 메뉴와 생성 권한은 ChatGPT 계정 및 워크스페이스 설정에 따릅니다. [공식 연결 가이드](https://developers.openai.com/plugins/deploy/connect-chatgpt)
+4. 새 ChatGPT 대화에서 `@`로 앱을 선택하고 `닫힌 전시실의 인장 조사를 시작해 줘`라고 입력합니다. 전시실 위젯이 열리면 클릭과 질문을 같은 대화에서 이어갑니다. 새 플레이를 요청하면 새 위젯과 빈 노트가 열립니다.
+
+## 플레이 재현
+
+| 확인할 경로 | 조작과 기대 결과 |
+| --- | --- |
+| E02 획득·보유 | 출입 단말을 클릭해 E02를 얻습니다. 증거를 선택하지 않고 `그 시간에 전시실에 들어갔어요?`라고 묻습니다. 노트는 E02, E04 순서입니다. 출입 기록을 채팅으로 언급해도 별도의 증거 선택이 필요합니다. |
+| 입실을 전제로 인장 질문 | 번복 전에 `너가 입실했을 때, 기념인장이 있었어?`라고 물으면 민재는 입실을 부인하고 인장에 대한 답을 피합니다. E04 원문이 기록됩니다. 번복 후에는 받침대 근처에 있었다는 진술을 유지하며 인장에 대해서는 답을 피합니다. |
+| E02 제시와 번복 | 위젯에서 `E02 실명 출입 기록`을 선택하고 선택 표시를 확인한 뒤 `출입 기록에 18시 03분에 들어갔다고 나오는데요?`라고 묻습니다. 노트에 E05가 추가되고 E04가 보존됩니다. 사용한 선택은 해제됩니다. 번복 조건이 맞지 않으면 도구가 증거 제시 여부에 따라 다시 할 일을 안내합니다. |
+| 미획득 증거 | 새 플레이에서 단말을 누르기 전에는 증거 선택 버튼이 나타나지 않습니다. `npm test`는 같은 빈 세션에 E02 선택 요청을 직접 보내 서버가 거부하고 노트가 비어 있는지 확인합니다. |
+| 첫 질문부터 제시 | 새 플레이에서 단말을 조사하고 E02를 바로 선택한 뒤 위의 18시 03분 질문을 보냅니다. 노트는 E02, E05 순서입니다. 이후 다시 행적을 물어도 E05는 한 번만 기록됩니다. |
+
+## 게임 규칙과 연결 구조
+
+- `src/game/case-01.json`에 첨부 사건 명세 v0.1의 이번 구간에 필요한 현장 정보, 세 자료, 공개 조건을 담았습니다. 첫 화면에는 현장 소개만 보냅니다. 진술은 조건이 충족되어 공개된 시점부터 각 세션의 응답과 노트에 포함됩니다.
+- `src/game/investigation.mjs`의 `Investigation`이 세션별 조사, 증거 선택, 질문 판정과 노트를 관리합니다. `ai-trpg`의 `ask_npc_runtime.py`에서 구조화된 제안을 서버가 검증하고 공개한 원문을 ID로 기록하는 방식을 가져왔습니다. 원본 Python 구현은 캠페인·단서 선택 모델을 요구하므로 이 구간의 증거 제시와 상태 전이에 맞춰 규칙을 작게 구현했습니다.
+- `src/mcp.mjs`는 위젯과 ChatGPT 도구를 같은 게임 세션에 연결합니다. 위젯만 받는 키로 화면 동작을 보호합니다. 질문 도구는 대상·의도·주장 후보를 받고, 증거 선택은 서버에 저장된 것을 다음 질문에서 한 번 사용합니다. 답변과 수사 노트는 같은 공개 원문을 사용하고, 위젯은 표시 중에 약 2.5초 간격으로 상태를 읽어 채팅 결과를 반영합니다.
+- Unity는 같은 서버에 MCP의 Streamable HTTP로 연결해 `casefile_open`의 세션 ID와 위젯용 키를 받은 뒤 조사·증거 선택·질문·노트 조회 도구를 호출할 수 있습니다. 서버 내부의 `Investigation`은 MCP와 화면에 의존하지 않으므로 다른 전송 방식이 필요해도 같은 규칙을 사용할 수 있습니다.
+
+## 검증 명령
+
+```powershell
+npm.cmd test
+npm.cmd run test:widget
+```
+
+`npm.cmd test`는 로컬 HTTP MCP에서 세션, 증거 제시 조건, 노트 중복 방지와 시작 명령을 확인합니다. 시작 명령은 테스트용 터널을 사용합니다. `npm.cmd run test:widget`은 설치된 Chrome의 샌드박스 iframe에서 공식 `App`과 `AppBridge`를 연결해 클릭, 증거 선택, 채팅 도구 결과에 따른 노트 갱신을 검증합니다. 다른 Chromium 계열 브라우저를 쓰려면 `CASEFILE_BROWSER`에 실행 파일의 절대 경로를 설정합니다. 테스트에서는 채팅 모델의 해석 결과에 해당하는 구조화된 입력을 직접 전달합니다.
+
+연결된 ChatGPT에서는 실제 위젯 로딩과 화면 동작, 자유 질문의 도구 선택·의도 해석, 서버 원문 인용, 같은 위젯의 노트 갱신을 위 재현 경로로 확인해야 합니다.
+
+도구 정의를 변경한 뒤에는 로컬 서버를 재시작하고 ChatGPT의 플러그인 상세 화면에서 도구 정보를 새로 고친 뒤 새 채팅에서 확인합니다.
