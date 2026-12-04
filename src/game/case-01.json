@@ -32,9 +32,15 @@
     }
   },
   "dialogue": {
+    "interviewOpening": "네. 제 행적이나 전시실 출입에 대해 물어보세요.",
+    "aboutSeal": "인장이 사라졌다는 건 알아요. 제 행적이 궁금하시면 어느 시간인지 말씀해 주세요.",
+    "accusation": {
+      "beforeAdmission": "그렇게 생각하시는 근거가 뭔가요?",
+      "afterAdmission": "제가 들어간 건 인정했어요. 그걸로 제가 인장을 가져갔다고 할 수는 없잖아요."
+    },
     "sealDuringVisit": {
       "beforeAdmission": "인장이 거기 있었는지는 제가 답할 수 없어요.",
-      "afterAdmission": "받침대 옆에 있었던 건 맞아요. 인장에 대해서는 더 할 말 없어요."
+      "afterAdmission": "받침대 옆에 있었던 건 맞아요. 그때 인장을 봤는지까지는 말씀드리고 싶지 않아요."
     }
   },
   "rules": {

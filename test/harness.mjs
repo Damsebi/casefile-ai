@@ -5,7 +5,12 @@ import { createApp } from "../src/server.mjs";
 
 export const denial = "그 시간에는 전시실에 들어가지 않았어요";
 export const admission = "18시 03분에 들어갔고, 18시 04분쯤 받침대 옆에 있었어요";
-export const challenge = { intent: "challenge_entry", claimId: "C01_ENTERED", claimedEntryTime: "18:03" };
+export const challenge = {
+  question: "출입 기록에 18시 03분에 들어갔다고 나오는데요?",
+  intent: "challenge_entry",
+  claimId: "C01_ENTERED",
+  claimedEntryTime: "18:03",
+};
 
 export async function createHarness(t) {
   const app = await createApp();
@@ -37,7 +42,8 @@ export async function createHarness(t) {
       ask: (args = {}) => model.callTool({
         name: "casefile_ask_minjae",
         arguments: {
-          sessionId, targetId: "minjae", intent: "ask_whereabouts", claimId: null, claimedEntryTime: null, ...args,
+          sessionId, targetId: "minjae", question: "그 시간에 전시실에 들어갔어요?",
+          intent: "ask_whereabouts", claimId: null, claimedEntryTime: null, ...args,
         },
       }),
     };

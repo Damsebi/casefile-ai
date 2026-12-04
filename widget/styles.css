@@ -18,6 +18,8 @@ button:focus-visible { outline: 3px solid #b3732d; outline-offset: 3px; }
 
 .casefile { max-width: 1100px; margin: auto; padding: clamp(12px, 3vw, 26px); }
 .case-header { margin-bottom: 16px; }
+.case-heading { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+#display-mode { padding: 6px 10px; border: 1px solid var(--green); border-radius: 5px; background: #fffef8; color: var(--green); font-size: 13px; }
 h1 { font-size: clamp(21px, 4.5vw, 33px); letter-spacing: -.045em; }
 .case-header p { margin-top: 6px; color: var(--muted); font-size: 13px; line-height: 1.6; }
 h2 { font-size: 15px; letter-spacing: -.02em; }
@@ -172,3 +174,9 @@ footer { margin-top: 8px; min-height: 18px; font-size: 12px; line-height: 1.55; 
   .workspace { grid-template-columns: minmax(0, 1fr); }
   .scene { min-height: 235px; }
 }
+
+:is([data-display-mode="pip"], .dialogue-view) .casefile { padding: 10px; }
+:is([data-display-mode="pip"], .dialogue-view) .case-header { margin-bottom: 8px; }
+:is([data-display-mode="pip"], .dialogue-view) .scene { min-height: 132px; }
+:is([data-display-mode="pip"], .dialogue-view) .portrait { height: 56px; width: 44px; }
+:is([data-display-mode="pip"], .dialogue-view) #notebook { max-height: 162px; overflow-y: auto; }

@@ -1,16 +1,37 @@
 import { App } from "@modelcontextprotocol/ext-apps";
 
-const app = new App({ name: "전시실 조사", version: "0.1.0" });
+const app = new App({ name: "전시실 조사", version: "0.1.0" }, { availableDisplayModes: ["inline", "pip"] });
 const byId = (id) => document.getElementById(id);
 const terminal = byId("terminal");
 const evidence = byId("evidence");
 const status = byId("status");
 const connection = byId("connection");
+const displayButton = byId("display-mode");
+let displayMode = "inline";
+let availableModes = [];
 let access;
 let snapshot;
 let activeInterval;
 let acting = false;
 let refreshing = false;
+let inViewport = true;
+
+const viewport = new IntersectionObserver(([entry]) => {
+  inViewport = entry.isIntersecting;
+  if (inViewport) void refresh();
+});
+
+function nextDisplayMode() {
+  return displayMode === "inline" ? "pip" : "inline";
+}
+
+function updateDisplayMode(context = {}) {
+  displayMode = context.displayMode ?? displayMode;
+  availableModes = context.availableDisplayModes ?? availableModes;
+  document.documentElement.dataset.displayMode = displayMode;
+  displayButton.hidden = !availableModes.includes(nextDisplayMode());
+  displayButton.textContent = displayMode === "inline" ? "조사창 고정" : "고정 해제";
+}
 
 function evidenceRecord() {
   return snapshot?.notebook.find((entry) => entry.kind === "observation");
@@ -81,7 +102,7 @@ async function act(name, args, message) {
 }
 
 async function refresh() {
-  if (!access || document.hidden || refreshing || acting) return;
+  if (!access || document.hidden || (displayMode === "inline" && !inViewport) || refreshing || acting) return;
   refreshing = true;
   try {
     await call("casefile_view");
@@ -100,20 +121,41 @@ evidence.addEventListener("click", () => act("casefile_select_evidence", {
   evidenceId: snapshot.selectedEvidenceId ? null : evidenceRecord().id,
 }, () => snapshot.selectedEvidenceId ? "증거를 선택했습니다. 채팅에서 민재에게 질문하세요." : "제시할 증거가 선택되지 않았습니다."));
 
+displayButton.addEventListener("click", async () => {
+  const requestedMode = nextDisplayMode();
+  displayButton.disabled = true;
+  try {
+    const { mode } = await app.requestDisplayMode({ mode: requestedMode }, { timeout: 5_000 });
+    updateDisplayMode({ displayMode: mode });
+    if (mode !== requestedMode && (requestedMode !== "pip" || mode !== "fullscreen")) {
+      status.textContent = "조사창 표시 모드를 전환할 수 없습니다.";
+    }
+  } catch {
+    status.textContent = "조사창 표시 모드를 전환할 수 없습니다.";
+  } finally {
+    displayButton.disabled = false;
+  }
+});
+
+app.onhostcontextchanged = updateDisplayMode;
 app.ontoolresult = ({ structuredContent, _meta }) => {
   if (!structuredContent?.sessionId || !_meta?.widgetKey || !_meta?.snapshot) return;
   if (access?.sessionId !== structuredContent.sessionId) snapshot = undefined;
   access = { sessionId: structuredContent.sessionId, widgetKey: _meta.widgetKey };
+  document.documentElement.classList.toggle("dialogue-view", Boolean(structuredContent.reply));
   status.textContent = "채팅에서 민재에게 질문할 수 있습니다.";
   render(_meta.snapshot);
 };
 app.onteardown = async () => {
   clearInterval(activeInterval);
+  viewport.disconnect();
   return {};
 };
 
 try {
   await app.connect(undefined, { timeout: 10_000 });
+  updateDisplayMode(app.getHostContext());
+  viewport.observe(document.querySelector("main"));
   activeInterval = setInterval(refresh, 2_500);
 } catch {
   status.textContent = "전시실을 연결하지 못했습니다. 채팅에서 사건을 다시 열어 주세요.";

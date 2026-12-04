@@ -9,6 +9,7 @@ export class Investigation {
   #notebook = new Map();
   #selectedEvidenceId = null;
   #admittedEntry = false;
+  #discussingSeal = false;
   #revision = 0;
 
   view() {
@@ -43,18 +44,38 @@ export class Investigation {
     }
     this.#setSelection(null);
 
-    if (intent === "review_evidence") {
-      const text = presentedId
-        ? "기록은 봤어요. 이 기록에 대해 무엇을 묻고 싶은 건가요?"
-        : "어떤 자료를 말씀하시는 건가요?";
-      return { speaker: scene.npc.name, text, statementId: null };
+    if (intent === "clarify_visit_time") {
+      intent = this.#discussingSeal ? "ask_seal_during_visit" : "other";
     }
-    const asksAboutSeal = intent === "ask_seal_during_visit";
-    if (asksAboutSeal && this.#admittedEntry) {
-      return { speaker: scene.npc.name, text: dialogue.sealDuringVisit.afterAdmission, statementId: null };
+    this.#discussingSeal = intent === "ask_about_seal" || intent === "ask_seal_during_visit";
+
+    let shortReply;
+    switch (intent) {
+      case "begin_interview":
+        shortReply = dialogue.interviewOpening;
+        break;
+      case "ask_about_seal":
+        shortReply = dialogue.aboutSeal;
+        break;
+      case "accuse_minjae":
+        shortReply = this.#admittedEntry ? dialogue.accusation.afterAdmission : dialogue.accusation.beforeAdmission;
+        break;
+      case "ask_seal_during_visit":
+        if (this.#admittedEntry) shortReply = dialogue.sealDuringVisit.afterAdmission;
+        break;
+      case "review_evidence":
+        shortReply = presentedId
+          ? "기록은 봤어요. 이 기록에 대해 무엇을 묻고 싶은 건가요?"
+          : "어떤 자료를 말씀하시는 건가요?";
+        break;
+      case "ask_whereabouts":
+      case "challenge_entry":
+        break;
+      default:
+        shortReply = "어느 시간에 있었던 일을 묻는 건지 조금 더 구체적으로 말씀해 주세요.";
     }
-    if (!asksAboutSeal && intent !== "ask_whereabouts" && intent !== "challenge_entry") {
-      return { speaker: scene.npc.name, text: "그 질문에는 답할 말이 없어요.", statementId: null };
+    if (shortReply !== undefined) {
+      return { speaker: scene.npc.name, text: shortReply, statementId: null };
     }
 
     const challenge = rules.challenge;
@@ -74,7 +95,7 @@ export class Investigation {
     }
 
     const statement = this.#reveal(this.#admittedEntry ? challenge.statementId : rules.initialStatementId);
-    const text = asksAboutSeal ? `${statement.text}. ${dialogue.sealDuringVisit.beforeAdmission}` : statement.text;
+    const text = intent === "ask_seal_during_visit" ? `${statement.text}. ${dialogue.sealDuringVisit.beforeAdmission}` : statement.text;
     return { speaker: statement.source, text, statementId: statement.id, feedback };
   }
 

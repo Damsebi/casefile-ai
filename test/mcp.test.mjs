@@ -20,6 +20,9 @@ test("MCP advertises official UI, private UI actions, and only released data", a
   const { model, open } = await createHarness(t);
   const { tools } = await model.listTools();
   const start = tools.find(({ name }) => name === "casefile_open");
+  const ask = tools.find(({ name }) => name === "casefile_ask_minjae");
+  assert.equal(ask._meta.ui.resourceUri, start._meta.ui.resourceUri);
+  assert.ok(ask.inputSchema.required.includes("question"));
   for (const name of ["casefile_view", "casefile_inspect", "casefile_select_evidence"]) {
     assert.deepEqual(tools.find((tool) => tool.name === name)._meta.ui.visibility, ["app"]);
   }
@@ -28,6 +31,7 @@ test("MCP advertises official UI, private UI actions, and only released data", a
   assert.equal(resources[0].uri, uri);
   const { contents: [resource] } = await model.readResource({ uri });
   assert.equal(resource.mimeType, "text/html;profile=mcp-app");
+  assert.deepEqual(resource._meta["openai/ui"].availableDisplayModes, ["inline", "pip"]);
   assert.match(resource.text, /<script type="module">/);
   const unreleased = /\bE0[1-7]\b|C01_ENTERED|촬영하려고|18:04:12/g;
   assert.equal(resource.text.match(unreleased), null);
@@ -92,7 +96,7 @@ test("valid first-question presentation records E05 only, including on later que
 
 test("asking whether Minjae saw the seal respects both sides of the admission", async (t) => {
   const session = await (await createHarness(t)).open();
-  const sealQuestion = { intent: "ask_seal_during_visit" };
+  const sealQuestion = { intent: "ask_seal_during_visit", question: "입실했을 때 인장 봤어요?" };
   const replyBefore = `${denial}. 인장이 거기 있었는지는 제가 답할 수 없어요.`;
   await session.inspect();
   await session.select();
@@ -106,8 +110,67 @@ test("asking whether Minjae saw the seal respects both sides of the admission", 
 
   await session.select();
   assertReply(await session.ask(challenge), "E05", admission);
-  assertReply(await session.ask(sealQuestion), null, "받침대 옆에 있었던 건 맞아요. 인장에 대해서는 더 할 말 없어요.");
+  assertReply(await session.ask(sealQuestion), null, "받침대 옆에 있었던 건 맞아요. 그때 인장을 봤는지까지는 말씀드리고 싶지 않아요.");
   assert.deepEqual(ids(await session.view()), ["E02", "E04", "E05"]);
+});
+
+test("the reported web chat gets specific replies without adding seal or accusation clues", async (t) => {
+  const session = await (await createHarness(t)).open();
+  const uncategorized = (question) => session.ask({ intent: "other", question });
+  const sealQuestion = "18:03분에 인장이 있었어?";
+
+  assertReply(await uncategorized("민재 심문"), null, "네. 제 행적이나 전시실 출입에 대해 물어보세요.");
+  assertReply(await uncategorized("사라진 인장에 대해서 알고 있는것이 있어?"), null,
+    "인장이 사라졌다는 건 알아요. 제 행적이 궁금하시면 어느 시간인지 말씀해 주세요.");
+  assert.deepEqual(ids(await session.view()), []);
+
+  await session.inspect();
+  await session.select();
+  assertReply(await uncategorized("민재야 너가 마지막으로 들어왔는데 너가 들어왔을 때 인장이 남아있었어?"),
+    "E04", `${denial}. 인장이 거기 있었는지는 제가 답할 수 없어요.`);
+  assertReply(await session.ask({ question: "전시실에 들어간 적이 있습니까?" }), "E04", denial);
+  assertReply(await session.ask({ question: "사건 당시 어디에 있었습니까?" }), "E04", denial);
+  assertReply(await uncategorized("범인은 너야"), null, "그렇게 생각하시는 근거가 뭔가요?");
+  assert.deepEqual(ids(await session.view()), ["E02", "E04"]);
+
+  const challengeQuestion = { ...challenge, question: "너가 18:03에 입실해서 18:06에 퇴실했다니까?" };
+  assertReply(await session.ask(challengeQuestion), "E04", denial, notPresented);
+  await session.select();
+  assertReply(await session.ask(challengeQuestion), "E05", admission);
+  assertReply(await uncategorized(sealQuestion), null,
+    "받침대 옆에 있었던 건 맞아요. 그때 인장을 봤는지까지는 말씀드리고 싶지 않아요.");
+  assertReply(await uncategorized("범인은 너야"), null,
+    "제가 들어간 건 인정했어요. 그걸로 제가 인장을 가져갔다고 할 수는 없잖아요.");
+  assert.deepEqual(ids(await session.view()), ["E02", "E04", "E05"]);
+});
+
+test("time and place fragments continue the last seal question in the same investigation", async (t) => {
+  const harness = await createHarness(t);
+  const session = await harness.open();
+  const independent = await harness.open();
+  const clarify = (question) => ({ intent: "other", question });
+  const aboutSeal = "받침대 옆에 있었던 건 맞아요. 그때 인장을 봤는지까지는 말씀드리고 싶지 않아요.";
+  const noPriorQuestion = "어느 시간에 있었던 일을 묻는 건지 조금 더 구체적으로 말씀해 주세요.";
+
+  await session.inspect();
+  assertReply(await session.ask({ question: "18시 3분에 어디에 있었지?" }), "E04", denial);
+  await session.select();
+  const reversal = await session.ask({ ...challenge, question: "실명출입기록을 보면 너가 3분에 입실했다고 되어있어" });
+  assertReply(reversal, "E05", admission);
+  assert.equal(reversal.structuredContent.sessionId, session.sessionId);
+  assert.equal(reversal._meta.widgetKey, session.widgetKey);
+  assert.deepEqual(ids(reversal._meta.snapshot), ["E02", "E04", "E05"]);
+  assert.equal(reversal.structuredContent.widgetKey, undefined);
+
+  assertReply(await session.ask(clarify("그럼 너가 있을 때, 인장이 있었어?")), null, aboutSeal);
+  assertReply(await session.ask(clarify("너가 받침대 옆에 있을 때")), null, aboutSeal);
+  assertReply(await session.ask(clarify("너가 18시 04분에 받침대 옆에 있을 때")), null, aboutSeal);
+  assert.deepEqual(ids(await session.view()), ["E02", "E04", "E05"]);
+
+  assertReply(await independent.ask(clarify("너가 받침대 옆에 있을 때")), null, noPriorQuestion);
+  assert.deepEqual(ids(await independent.view()), []);
+  await session.ask({ question: "전시실에 들어간 적이 있습니까?" });
+  assertReply(await session.ask(clarify("너가 받침대 옆에 있을 때")), null, noPriorQuestion);
 });
 
 test("wrong claim or time, review-only and clearing a selection cannot trigger admission", async (t) => {
