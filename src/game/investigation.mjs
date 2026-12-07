@@ -35,7 +35,7 @@ export class Investigation {
     return this.view();
   }
 
-  ask({ targetId, intent, claimId, claimedEntryTime }) {
+  ask({ targetId, intent, claimId, claimedEntryTime, askedTime }) {
     if (targetId !== scene.npc.id) throw new GameError("지금은 민재에게 질문할 수 있습니다.");
 
     const presentedId = this.#selectedEvidenceId;
@@ -69,6 +69,12 @@ export class Investigation {
           : "어떤 자료를 말씀하시는 건가요?";
         break;
       case "ask_whereabouts":
+        if (this.#admittedEntry && askedTime) {
+          const replies = dialogue.whereaboutsAfterAdmission;
+          const times = Object.keys(replies).filter((time) => time === askedTime || time.endsWith(`:${askedTime}`));
+          shortReply = times.length === 1 ? replies[times[0]] : dialogue.unknownWhereabouts;
+        }
+        break;
       case "challenge_entry":
         break;
       default:

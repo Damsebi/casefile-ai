@@ -35,10 +35,27 @@ function toolResult(structuredContent, message) {
   return { structuredContent, content: message ? [{ type: "text", text: message }] : [] };
 }
 
-function resolveDialogueIntent(intent, question) {
+function readQuestionTime(question) {
+  // shortcut: single-time questions only, resolve time ranges when the case supports them.
+  const clock = /(?<!\d)(?:(오전|오후)\s*)?([01]?\d|2[0-3])\s*(?:시|[:：])\s*([0-5]?\d)(?!\d)/u.exec(question);
+  if (clock) {
+    const [, period, hourText, minute] = clock;
+    const plainHour = Number(hourText);
+    // The case happens around 18시, so a bare 1–11시 such as '6시 4분' means the evening.
+    const evening = period === "오후" || (!period && plainHour >= 1 && plainHour < 12);
+    const hour = period || evening ? plainHour % 12 + (evening ? 12 : 0) : plainHour;
+    return `${String(hour).padStart(2, "0")}:${minute.padStart(2, "0")}`;
+  }
+
+  return /(?<!\d)([0-5]?\d)\s*분\s*(?:쯤|엔|에|때|(?=뭐|뭘|무엇|어디|행적))/u.exec(question)?.[1].padStart(2, "0");
+}
+
+function resolveDialogueIntent(intent, question, askedTime) {
   // A text fallback can choose a guarded reply, but only the structured challenge can unlock a reversal.
   const mentionsSeal = question.includes("인장");
-  const describesVisit = /입실|들어[가갔오왔]|받침대\s*(?:옆|근처)|있(?:을|었을|던)\s*때|\d{1,2}\s*[:：]\s*\d{2}|\d{1,2}\s*시\s*\d{1,2}\s*분/u.test(question);
+  const describesVisit = askedTime !== undefined || /입실|들어[가갔오왔]|받침대\s*(?:옆|근처)|있(?:을|었을|던)\s*때/u.test(question);
+  const asksAboutSeeingSeal = /인장(?:을|은|도)?\s*(?:직접\s*|못\s*)?(?:봤|보았|보셨|본\s*(?:적|걸|거|것|건)|목격)/u.test(question);
+  if (asksAboutSeeingSeal && ["other", "ask_about_seal", "accuse_minjae"].includes(intent)) return "ask_seal_during_visit";
   if (intent === "ask_about_seal" && describesVisit) return "ask_seal_during_visit";
   if ((intent === "other" || intent === "ask_whereabouts") && !mentionsSeal && describesVisit
     && /(?:때|쯤)[.!?]*$/u.test(question)) return "clarify_visit_time";
@@ -46,6 +63,7 @@ function resolveDialogueIntent(intent, question) {
   if (intent !== "other") return intent;
   if (/^민재\s*심문(?:\s*시작)?[.!]?$/u.test(question)) return "begin_interview";
   if (/범인(?:은|이)\s*(?:너|당신|민재)|(?:너|당신|민재)(?:가|는)?\s+범인/u.test(question)) return "accuse_minjae";
+  if (!mentionsSeal && askedTime && /뭐|뭘|무엇|어디|행적/u.test(question)) return "ask_whereabouts";
   if (!mentionsSeal) return intent;
 
   return describesVisit ? "ask_seal_during_visit" : "ask_about_seal";
@@ -112,11 +130,12 @@ export function createMcpServer(sessions, widgetHtml) {
     inputSchema: z.strictObject({
       sessionId: uuid.describe("가장 최근에 시작한 현재 플레이의 casefile_open 결과에 있는 sessionId."),
       targetId: z.literal("minjae").describe("질문의 상대를 민재로 확인한 경우에만 사용."),
-      question: z.string().trim().min(1).max(1000)
+      // Installed clients may still use the tool definition from before question was added.
+      question: z.string().trim().min(1).max(1000).optional()
         .describe("현재 사용자의 발언 원문. ‘받침대 옆에 있을 때’ 같은 짧은 보충도 그대로 보내세요."),
       intent: z.enum(["begin_interview", "ask_whereabouts", "challenge_entry", "ask_about_seal", "ask_seal_during_visit",
         "clarify_visit_time", "accuse_minjae", "review_evidence", "other"])
-        .describe("‘민재 심문’은 begin_interview, 일반 행적·입실 여부 문의는 ask_whereabouts, 출입 기록이나 입퇴실 시각으로 입실 자체를 따지면 challenge_entry. ‘인장에 대해 아는 게 있어?’는 ask_about_seal. ‘네가 있을 때 인장이 있었어?’나 ‘18:03분에 인장이 있었어?’는 ask_seal_during_visit. ‘너가 받침대 옆에 있을 때’처럼 직전 질문의 시각이나 위치만 보충하면 clarify_visit_time. ‘범인은 너야’는 accuse_minjae, 자료 확인 요청은 review_evidence, 해당하지 않는 질문만 other."),
+        .describe("‘민재 심문’은 begin_interview, 행적·입실 여부 문의나 ‘5분엔 뭘 했지?’ 같은 시각별 행적 질문은 ask_whereabouts, 출입 기록이나 입퇴실 시각으로 입실 자체를 따지면 challenge_entry. ‘인장에 대해 아는 게 있어?’는 ask_about_seal. ‘네가 있을 때 인장이 있었어?’나 ‘인장을 봤다고 인정하면 되잖아’처럼 목격을 묻거나 따지면 ask_seal_during_visit. ‘너가 받침대 옆에 있을 때’처럼 직전 질문의 시각이나 위치만 보충하면 clarify_visit_time. ‘범인은 너야’는 accuse_minjae, 자료 확인 요청은 review_evidence, 해당하지 않는 질문만 other."),
       claimId: z.literal("C01_ENTERED").nullable()
         .describe("challenge_entry에서 플레이어가 민재의 전시실 입실을 명시적으로 주장하거나 그 입실 기록을 제시하며 따지는 경우 C01_ENTERED. 일반 질문, 인장 질문 속 입실 전제, 자료 열람은 null."),
       claimedEntryTime: z.string().regex(/^(?:[01]\d|2[0-3]):[0-5]\d$/).nullable()
@@ -127,8 +146,10 @@ export function createMcpServer(sessions, widgetHtml) {
     _meta: { ui: { resourceUri, visibility: ["model"] } },
   }, async (args) => {
     const { game, widgetKey } = requireSession(args, false);
-    const intent = resolveDialogueIntent(args.intent, args.question);
-    const { feedback, ...reply } = game.ask({ ...args, intent });
+    const question = args.question ?? "";
+    const askedTime = readQuestionTime(question);
+    const intent = resolveDialogueIntent(args.intent, question, askedTime);
+    const { feedback, ...reply } = game.ask({ ...args, intent, askedTime });
     const result = toolResult({ sessionId: args.sessionId, reply }, `${reply.speaker}: “${reply.text}”`);
     if (feedback) {
       result.structuredContent.feedback = feedback;
