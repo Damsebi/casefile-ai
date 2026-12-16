@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { build } from "esbuild";
 import { chromium } from "playwright-core";
-import { admission, challenge, createHarness, denial, ending, pedestalNext } from "./harness.mjs";
+import { admission, challenge, createHarness, denial, ending, footageNext, pedestalNext } from "./harness.mjs";
 
 async function openWidget(t) {
   const harness = await createHarness(t);
@@ -140,7 +140,7 @@ test("pinned and inline follow-up widgets render the same chat session", { timeo
 
   await latest.getByRole("button", { name: /받침대/ }).click();
   await latest.getByText(/18:04:12 인장 식별 태그 감지 해제/).waitFor();
-  await latest.locator("#guidance").waitFor({ state: "hidden" });
+  await latest.locator("#guidance").getByText(footageNext, { exact: true }).waitFor();
   assert.equal(await latest.getByRole("checkbox", { name: "E05 민재의 번복 진술" }).isChecked(), true);
 
   await latest.getByRole("radio", { name: "윤서 (큐레이터)" }).check();
@@ -153,6 +153,7 @@ test("pinned and inline follow-up widgets render the same chat session", { timeo
   await latest.getByRole("radio", { name: "민재 (설치 담당)" }).check();
   await latest.getByRole("button", { name: "결론 제출" }).click();
   await latest.getByText(ending, { exact: true }).waitFor();
+  await latest.locator("#guidance").waitFor({ state: "hidden" });
   await verdict.getByText(/단독으로 머문 민재/).waitFor();
   assert.equal(await latest.locator("#conclusion-form").isVisible(), false);
   assert.equal(await latest.locator("html").evaluate((html) => html.scrollWidth <= html.clientWidth), true);

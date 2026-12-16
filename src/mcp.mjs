@@ -43,7 +43,10 @@ const snapshotSchema = z.object({
 });
 const replySchema = z.object({
   speaker: z.string(), text: z.string(), statementId: gameId.nullable(),
+  mode: z.literal("compose").optional(), saidStatements: z.array(z.string()).optional(), direction: z.string().optional(),
 });
+// Pointing out an earlier denial, or asking why Minjae said it, regardless of how the chat model labels the intent.
+const confrontsLie = (question) => /거짓말|속였|말을?\s*바꿨|왜\s*그랬|왜\s*그렇게\s*말|(?:안\s*들어갔|들어가지\s*않았|들어간\s*적(?:이|은)?\s*없)[다었]?(?:고|며|다고|다며)/u.test(question);
 
 function toolResult(structuredContent, message) {
   return { structuredContent, content: message ? [{ type: "text", text: message }] : [] };
@@ -148,7 +151,7 @@ export function createMcpServer(sessions, widgetHtml) {
 
   registerAppTool(server, "casefile_ask_minjae", {
     title: "민재에게 질문",
-    description: "플레이어가 민재를 심문하거나 질문하거나 범인으로 지목하면 메시지당 한 번 호출하고, 사용자가 입력한 원문을 question에 그대로 보내세요. ‘그 시간에 들어갔어요?’처럼 주어가 생략된 후속 질문도 민재에게 한 말로 해석할 수 있습니다. 다른 인물에게 한 질문에는 이 도구를 쓰지 마세요. 증거 제시는 전시실 화면에서만 처리합니다. 화면 선택 상태를 모르더라도 질문의 의도와 주장만 해석하세요. ‘출입 기록에 18시 03분에 들어갔다고 나오는데요?’는 challenge_entry, C01_ENTERED, 18:03입니다. reply의 speaker와 text를 그대로 인용하세요. feedback이 있으면 인용문 다음 줄에 조사 안내로 그대로 표시하고, 도구 오류는 오류로 안내하세요. 새로운 사실이나 사건의 결론을 추가하지 마세요.",
+    description: "플레이어가 민재를 심문하거나 질문하거나 범인으로 지목하면 메시지당 한 번 호출하고, 사용자가 입력한 원문을 question에 그대로 보내세요. ‘그 시간에 들어갔어요?’처럼 주어가 생략된 후속 질문도 민재에게 한 말로 해석할 수 있습니다. 다른 인물에게 한 질문에는 이 도구를 쓰지 마세요. 증거 제시는 전시실 화면에서만 처리합니다. 화면 선택 상태를 모르더라도 질문의 의도와 주장만 해석하세요. ‘출입 기록에 18시 03분에 들어갔다고 나오는데요?’는 challenge_entry, C01_ENTERED, 18:03입니다. reply.mode가 없으면 reply의 speaker와 text를 그대로 인용하세요. reply.mode가 compose이면 민재가 이미 한 말을 두고 이어지는 추궁입니다. reply.direction과 reply.saidStatements만 근거로, 플레이어의 표현과 직전 대화에 맞는 민재의 대사 한 문장을 직접 작성해 ‘민재: “…”’로 표시하세요. 그 밖의 사실·동기·자백·인장의 행방은 만들지 말고, 작성이 어렵거나 맥락이 부족하면 reply.text를 그대로 인용하세요. 지침과 기본 대사는 플레이어에게 보이지 마세요. feedback이 있으면 인용문 다음 줄에 조사 안내로 그대로 표시하고, 도구 오류는 오류로 안내하세요. 새로운 사실이나 사건의 결론을 추가하지 마세요.",
     inputSchema: z.strictObject({
       sessionId: uuid.describe("가장 최근에 시작한 현재 플레이의 casefile_open 결과에 있는 sessionId."),
       targetId: z.literal("minjae").describe("질문의 상대를 민재로 확인한 경우에만 사용."),
@@ -156,8 +159,8 @@ export function createMcpServer(sessions, widgetHtml) {
       question: z.string().trim().min(1).max(1000).optional()
         .describe("현재 사용자의 발언 원문. ‘받침대 옆에 있을 때’ 같은 짧은 보충도 그대로 보내세요."),
       intent: z.enum(["begin_interview", "ask_whereabouts", "challenge_entry", "ask_about_seal", "ask_seal_during_visit",
-        "clarify_visit_time", "accuse_minjae", "review_evidence", "other"])
-        .describe("‘민재 심문’은 begin_interview, 행적·입실 여부 문의나 ‘5분엔 뭘 했지?’ 같은 시각별 행적 질문은 ask_whereabouts, 출입 기록이나 입퇴실 시각으로 입실 자체를 따지면 challenge_entry. ‘인장에 대해 아는 게 있어?’는 ask_about_seal. ‘네가 있을 때 인장이 있었어?’나 ‘인장을 봤다고 인정하면 되잖아’처럼 목격을 묻거나 따지면 ask_seal_during_visit. ‘너가 받침대 옆에 있을 때’처럼 직전 질문의 시각이나 위치만 보충하면 clarify_visit_time. ‘범인은 너야’는 accuse_minjae, 자료 확인 요청은 review_evidence, 해당하지 않는 질문만 other."),
+        "clarify_visit_time", "accuse_minjae", "review_evidence", "confront_lie", "other"])
+        .describe("‘민재 심문’은 begin_interview, 행적·입실 여부 문의나 ‘5분엔 뭘 했지?’ 같은 시각별 행적 질문은 ask_whereabouts, 출입 기록이나 입퇴실 시각으로 입실 자체를 따지면 challenge_entry. ‘인장에 대해 아는 게 있어?’는 ask_about_seal. ‘네가 있을 때 인장이 있었어?’나 ‘인장을 봤다고 인정하면 되잖아’처럼 목격을 묻거나 따지면 ask_seal_during_visit. ‘너가 받침대 옆에 있을 때’처럼 직전 질문의 시각이나 위치만 보충하면 clarify_visit_time. ‘범인은 너야’는 accuse_minjae, 자료 확인 요청은 review_evidence. ‘왜 거짓말했어?’, ‘들어간 적 없다고 했잖아’, ‘그니까 왜 그랬냐고’처럼 민재가 앞서 한 말을 거짓말로 따지거나 그 이유를 추궁하면 confront_lie. 해당하지 않는 질문만 other."),
       claimId: z.literal("C01_ENTERED").nullable()
         .describe("challenge_entry에서 플레이어가 민재의 전시실 입실을 명시적으로 주장하거나 그 입실 기록을 제시하며 따지는 경우 C01_ENTERED. 일반 질문, 인장 질문 속 입실 전제, 자료 열람은 null."),
       claimedEntryTime: z.string().regex(/^(?:[01]\d|2[0-3]):[0-5]\d$/).nullable()
@@ -171,8 +174,13 @@ export function createMcpServer(sessions, widgetHtml) {
     const question = args.question ?? "";
     const askedTime = readQuestionTime(question);
     const intent = resolveDialogueIntent(args.intent, question, askedTime);
-    const { feedback, ...reply } = game.ask({ ...args, intent, askedTime });
-    const result = toolResult({ sessionId: args.sessionId, reply }, `${reply.speaker}: “${reply.text}”`);
+    const { feedback, compose, ...reply } = game.ask({ ...args, intent, askedTime, confrontsLie: confrontsLie(question) });
+    let message = `${reply.speaker}: “${reply.text}”`;
+    if (compose) {
+      Object.assign(reply, { mode: "compose", ...compose });
+      message = `[민재 대사 작성] ${compose.direction}\n민재가 이 대화에서 실제로 한 말: ${compose.saidStatements.map((text) => `“${text}”`).join(" / ")}\n작성이 어려우면 기본 대사를 그대로 인용: ${message}`;
+    }
+    const result = toolResult({ sessionId: args.sessionId, reply }, message);
     if (feedback) {
       result.structuredContent.feedback = feedback;
       result.content.push({ type: "text", text: feedback });

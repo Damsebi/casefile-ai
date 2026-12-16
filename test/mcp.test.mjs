@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { admission, challenge, createHarness, denial, ending, pedestalNext } from "./harness.mjs";
+import { admission, challenge, createHarness, denial, ending, footageNext, pedestalNext } from "./harness.mjs";
 
 const ids = (snapshot) => snapshot.notebook.map(({ id }) => id);
 
@@ -57,7 +57,7 @@ test("held E02 and a reference to the log leave Minjae on E04 until explicitly p
   await session.select();
   assert.equal((await session.view()).selectedEvidenceId, "E02");
   assertReply(await session.ask(challenge), "E05", admission, pedestalNext);
-  assertReply(await session.ask(), "E05", admission, pedestalNext);
+  assertReply(await session.ask(), "E05", admission);
   const after = await session.view();
   assert.equal(after.selectedEvidenceId, null);
   assert.deepEqual(ids(after), ["E02", "E04", "E05"]);
@@ -93,7 +93,7 @@ test("valid first-question presentation records E05 only, including on later que
   await session.inspect();
   await session.select();
   assertReply(await session.ask(challenge), "E05", admission, pedestalNext);
-  assertReply(await session.ask(), "E05", admission, pedestalNext);
+  assertReply(await session.ask(), "E05", admission);
   assert.deepEqual(ids(await session.view()), ["E02", "E05"]);
 });
 
@@ -157,7 +157,7 @@ test("questions about a specific minute get a reply without adding a new stateme
   assertReply(await session.ask({ question: "오후 6시 4분에 어디 있었어?" }), null, "그때쯤 받침대 옆에 있었어요.");
   assertReply(await session.ask({ question: "6분엔 뭘 했어?" }), null,
     "그 시각에 전시실을 나간 것으로 출입 기록에 나와요.");
-  assertReply(await session.ask(), "E05", admission, pedestalNext);
+  assertReply(await session.ask(), "E05", admission);
   assert.deepEqual(ids(await session.view()), ["E02", "E05"]);
 });
 
@@ -176,7 +176,7 @@ test("bare evening times and sighting questions after the admission", async (t) 
   assertReply(await uncategorized("6시 4분에 뭐 했어?"), null, nearPedestal);
   assertReply(await uncategorized("6:04에 뭐 했어?"), null, nearPedestal);
   assertReply(await uncategorized("4분 뭐했어?"), null, nearPedestal);
-  assertReply(await session.ask({ question: "4분 동안 뭐 했어?" }), "E05", admission, pedestalNext);
+  assertReply(await session.ask({ question: "4분 동안 뭐 했어?" }), "E05", admission);
   assertReply(await uncategorized("인장을 본 적 있어?"), null, sawSeal);
   assertReply(await uncategorized("인장 못 봤어?"), null, sawSeal);
   assert.deepEqual(ids(await session.view()), ["E02", "E04", "E05"]);
@@ -307,8 +307,9 @@ test("E05 without E01 points to the pedestal, then the conclusion is judged and 
   assert.equal(thin.ending, undefined);
 
   const pedestal = await session.inspect("pedestal");
-  assert.equal(pedestal.structuredContent.guidance, null);
+  assert.equal(pedestal.structuredContent.guidance, footageNext);
   assert.deepEqual(ids(pedestal.structuredContent), ["E02", "E04", "E05", "E01"]);
+  assertReply(await session.ask(), "E05", admission, footageNext);
   assertReply(await session.ask(), "E05", admission);
 
   // Wrong suspect or wrong time must not reveal which part was wrong or the ending.
@@ -398,4 +399,104 @@ test("footage opens only for a time from the held pedestal record, and E01 + E03
     "작업대 영상: 감지가 끊긴 순간 민재가 인장 위치로 손을 뻗어 들어 올립니다.",
   ]);
   assert.deepEqual(ids(solved), ["E01", "E03"]);
+});
+
+const afterDenial = "처음에 들어가지 않았다고 한 건 맞아요. 왜 그렇게 말했는지는 지금 답하고 싶지 않아요.";
+const neverDenied = "제가 들어가지 않았다고 말씀드린 적은 없어요. 들어간 건 이미 인정했잖아요.";
+
+function assertComposed(result, fallback, saidStatements, feedback) {
+  assert.equal(result.isError, undefined);
+  const { reply } = result.structuredContent;
+  assert.deepEqual({ ...reply, direction: undefined }, {
+    speaker: "민재", text: fallback, statementId: null, mode: "compose", saidStatements, direction: undefined,
+  });
+  assert.equal(result.structuredContent.feedback, feedback);
+  const [message, ...rest] = result.content.map(({ text }) => text);
+  assert.match(message, /^\[민재 대사 작성\] /);
+  assert.ok(message.includes(reply.direction));
+  assert.ok(saidStatements.every((text) => message.includes(`“${text}”`)));
+  assert.ok(message.endsWith(`민재: “${fallback}”`));
+  assert.deepEqual(rest, feedback ? [feedback] : []);
+  assert.equal(JSON.stringify(result.structuredContent).match(/18:04:12|촬영|태그|단독|가림판/), null);
+  return reply;
+}
+
+test("the reported chat: why did you lie gets a composed reply grounded in the denial and the admission", async (t) => {
+  const session = await (await createHarness(t)).open();
+  await session.inspect();
+  assertReply(await session.ask({ question: "민재야, 행적 알려줘." }), "E04", denial);
+  await session.select();
+  assertReply(await session.ask({ ...challenge, question: "6시 3분에 입실한 기록이 있어." }), "E05", admission, pedestalNext);
+  const before = await session.view();
+
+  const first = assertComposed(await session.ask({ intent: "other", question: "근데 왜 거짓말했어?" }),
+    afterDenial, [denial, admission]);
+  assert.match(first.direction, /들어가지 않았다고 말한 사실은 인정하되 왜 그렇게 말했는지는 밝히지 말고/);
+  assert.match(first.direction, /시각을 되묻거나 입실 시각만 반복하지 마세요/);
+  for (const args of [
+    { question: "네가 들어간 적 없다고 했잖아" },
+    { intent: "confront_lie", question: "그니까 왜 거짓말했냐고" },
+    { intent: "other", question: "그니까 왜 그랬냐고" },
+    { intent: "accuse_minjae", question: "너 분명 안 들어갔다고 했잖아" },
+    { ...challenge, question: "출입 기록 보면 18시 03분에 들어갔는데 왜 안 들어갔다고 했어?" },
+  ]) {
+    assert.deepEqual(assertComposed(await session.ask(args), afterDenial, [denial, admission]), first);
+  }
+  const after = await session.view();
+  assert.deepEqual(ids(after), ["E02", "E04", "E05"]);
+  assert.deepEqual(after.notebook, before.notebook);
+  assert.equal(after.guidance, pedestalNext);
+  assertReply(await session.ask({ question: "6분엔 뭘 했어?" }), null, "그 시각에 전시실을 나간 것으로 출입 기록에 나와요.");
+});
+
+test("E05 on the first question: Minjae never admits a denial he did not make", async (t) => {
+  const session = await (await createHarness(t)).open();
+  await session.inspect();
+  await session.select();
+  assertReply(await session.ask(challenge), "E05", admission, pedestalNext);
+  for (const question of ["왜 거짓말했어?", "네가 들어간 적 없다고 했잖아"]) {
+    const reply = assertComposed(await session.ask({ intent: "other", question }), neverDenied, [admission]);
+    assert.match(reply.direction, /입실을 부인한 적이 없고/);
+    assert.match(reply.direction, /전제를 인정하지 말고/);
+  }
+  assert.deepEqual(ids(await session.view()), ["E02", "E05"]);
+});
+
+test("before the admission a lie accusation keeps the denial, and a log challenge still unlocks E05", async (t) => {
+  const session = await (await createHarness(t)).open();
+  assertReply(await session.ask({ intent: "other", question: "왜 거짓말했어?" }), null, "제가 무슨 거짓말을 했다는 건가요? 아직 제 행적에 대해 말씀드린 게 없어요.");
+  assert.deepEqual(ids(await session.view()), []);
+  assertReply(await session.ask(), "E04", denial);
+  const kept = assertComposed(await session.ask({ intent: "confront_lie", question: "거짓말하지 마" }),
+    "거짓말한 적 없어요. 그 시간에는 전시실에 들어가지 않았다고 말씀드렸잖아요.", [denial]);
+  assert.match(kept.direction, /부인을 유지하세요/);
+  assert.deepEqual(ids(await session.view()), ["E04"]);
+
+  await session.inspect();
+  await session.select();
+  assertReply(await session.ask({ ...challenge, question: "들어간 적 없다고 했잖아, 기록엔 18시 03분 입실이야" }),
+    "E05", admission, pedestalNext);
+  assertComposed(await session.ask({ question: "왜 거짓말했어?" }), afterDenial, [denial, admission]);
+});
+
+test("next-step guidance follows the held records and reaches the chat once per step", async (t) => {
+  const session = await (await createHarness(t)).open();
+  await session.inspect();
+  await session.ask();
+  await session.select();
+  assertReply(await session.ask(challenge), "E05", admission, pedestalNext);
+  assertComposed(await session.ask({ question: "왜 거짓말했어?" }), afterDenial, [denial, admission]);
+  assertReply(await session.ask(), "E05", admission);
+
+  await session.inspect("pedestal");
+  assert.equal((await session.view()).guidance, footageNext);
+  assertComposed(await session.ask({ question: "왜 거짓말했어?" }), afterDenial, [denial, admission], footageNext);
+  assertComposed(await session.ask({ question: "왜 거짓말했어?" }), afterDenial, [denial, admission]);
+  assertReply(await session.ask(), "E05", admission);
+
+  await session.review("18:04:12");
+  assert.equal((await session.view()).guidance, null);
+  assertComposed(await session.ask({ question: "왜 그랬냐고" }), afterDenial, [denial, admission]);
+  assert.deepEqual(ids(await session.view()), ["E02", "E04", "E05", "E01", "E03"]);
+  assert.equal((await session.submit(["E01", "E02"])).structuredContent.verdict.solved, true);
 });

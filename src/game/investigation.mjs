@@ -12,6 +12,7 @@ export class Investigation {
   #discussingSeal = false;
   #verdict = null;
   #footage = null;
+  #toldInChat = new Set();
   #revision = 0;
 
   view() {
@@ -96,7 +97,7 @@ export class Investigation {
     return this.view();
   }
 
-  ask({ targetId, intent, claimId, claimedEntryTime, askedTime }) {
+  ask({ targetId, intent, claimId, claimedEntryTime, askedTime, confrontsLie = false }) {
     if (targetId !== scene.npc.id) throw new GameError("지금은 민재에게 질문할 수 있습니다.");
 
     const presentedId = this.#selectedEvidenceId;
@@ -108,10 +109,14 @@ export class Investigation {
     if (intent === "clarify_visit_time") {
       intent = this.#discussingSeal ? "ask_seal_during_visit" : "other";
     }
+    // Before the admission a challenge with the log must stay a challenge so E05 can still be unlocked.
+    if (confrontsLie && (this.#admittedEntry || intent !== "challenge_entry")) intent = "confront_lie";
     this.#discussingSeal = intent === "ask_about_seal" || intent === "ask_seal_during_visit";
 
     let shortReply;
     switch (intent) {
+      case "confront_lie":
+        return this.#confrontLie();
       case "begin_interview":
         shortReply = dialogue.interviewOpening;
         break;
@@ -163,12 +168,38 @@ export class Investigation {
 
     const statement = this.#reveal(this.#admittedEntry ? challenge.statementId : rules.initialStatementId);
     const text = intent === "ask_seal_during_visit" ? `${statement.text}. ${dialogue.sealDuringVisit.beforeAdmission}` : statement.text;
-    return { speaker: statement.source, text, statementId: statement.id, feedback: feedback ?? this.#nextStep() };
+    return { speaker: statement.source, text, statementId: statement.id, feedback: feedback ?? this.#chatGuidance() };
+  }
+
+  // A follow-up on statements already made: the chat model may word the line, but only from what Minjae actually said.
+  #confrontLie() {
+    const { initialStatementId, challenge } = rules;
+    const lines = dialogue.liedAboutEntry;
+    const denied = this.#notebook.has(initialStatementId);
+    const line = this.#admittedEntry ? (denied ? lines.afterDenial : lines.neverDenied) : denied ? lines.beforeAdmission : null;
+    if (!line) return { speaker: scene.npc.name, text: lines.nothingSaid, statementId: null };
+    const saidStatements = [initialStatementId, challenge.statementId]
+      .filter((id) => this.#notebook.has(id)).map((id) => this.#notebook.get(id).text);
+    return {
+      speaker: scene.npc.name, text: line.fallback, statementId: null,
+      compose: { saidStatements, direction: line.direction },
+      feedback: this.#chatGuidance(),
+    };
   }
 
   #nextStep() {
     const { nextAfterStatementId, timeRecordId } = rules.conclusion;
-    if (this.#notebook.has(nextAfterStatementId) && !this.#notebook.has(timeRecordId)) return guidance.pedestalNext;
+    if (!this.#notebook.has(nextAfterStatementId) || this.#verdict?.solved) return;
+    if (!this.#notebook.has(timeRecordId)) return guidance.pedestalNext;
+    if (!this.#notebook.has(rules.footage.recordId)) return guidance.footageNext;
+  }
+
+  // The widget always shows the current step; the chat gets each step's guidance only once.
+  #chatGuidance() {
+    const next = this.#nextStep();
+    if (!next || this.#toldInChat.has(next)) return;
+    this.#toldInChat.add(next);
+    return next;
   }
 
   #setSelection(evidenceId) {
