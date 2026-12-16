@@ -4,6 +4,8 @@ import { build } from "esbuild";
 import { chromium } from "playwright-core";
 import { admission, challenge, createHarness, denial, ending, footageNext, pedestalNext } from "./harness.mjs";
 
+const turnLines = (frame) => frame.locator("#dialogue-log .turn-text").allTextContents();
+
 async function openWidget(t) {
   const harness = await createHarness(t);
   const session = await harness.open();
@@ -102,6 +104,14 @@ test("pinned and inline follow-up widgets render the same chat session", { timeo
   assert.equal(after.structuredContent.feedback, pedestalNext);
   await widget.getByText(pedestalNext, { exact: true }).waitFor();
 
+  // A general answer leaves the notebook as it is, yet the pinned widget shows the new turn.
+  const general = await session.ask({ intent: "other", question: "6분엔 뭘 했어?" });
+  assert.deepEqual(general._meta.snapshot.notebook.map(({ id }) => id), ["E02", "E04", "E05"]);
+  await widget.locator("#dialogue-log .turn-text").filter({ hasText: general.structuredContent.reply.text }).waitFor();
+  const stored = (await session.dialogue()).map(({ text }) => `“${text}”`);
+  assert.deepEqual(stored, [`“${denial}”`, `“${admission}”`, `“${general.structuredContent.reply.text}”`]);
+  assert.deepEqual(await turnLines(widget), stored);
+
   await page.setViewportSize({ width: 360, height: 900 });
   assert.equal(await widget.locator("html").evaluate((html) => html.scrollWidth <= html.clientWidth), true);
   await widget.getByRole("button", { name: "고정 해제" }).click();
@@ -122,9 +132,18 @@ test("pinned and inline follow-up widgets render the same chat session", { timeo
   const latest = page.frameLocator("#latest");
   await latest.getByText(admission, { exact: true }).waitFor();
   assert.deepEqual(await latest.locator(".note-id").allTextContents(), ["E02", "E04", "E05"]);
+  // Opened from an older result, the new widget still catches up to every confirmed turn, once and in order.
+  await latest.locator("#dialogue-log .turn-text").filter({ hasText: general.structuredContent.reply.text }).waitFor();
+  assert.deepEqual(await turnLines(latest), stored);
+  assert.deepEqual(await turnLines(page.frameLocator("#opening")), stored);
   await latest.getByRole("button", { name: "E02 실명 출입 기록" }).click();
   await latest.getByRole("button", { pressed: true }).waitFor();
   assert.equal((await session.view()).selectedEvidenceId, "E02");
+  // Quoting a past line is a separate choice from the evidence for the next question.
+  await latest.getByRole("button", { name: "1번 발언 인용", exact: true }).click();
+  await latest.getByRole("button", { name: "1번 발언 인용 취소", exact: true }).waitFor();
+  const quoting = await session.view();
+  assert.deepEqual([quoting.referencedTurnId, quoting.selectedEvidenceId], [(await session.dialogue())[0].id, "E02"]);
 
   // The conclusion's basis checkboxes are independent of the evidence chosen for the next question.
   const verdict = latest.locator("#verdict");

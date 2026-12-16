@@ -18,6 +18,22 @@ SOLUTION = CASE["solution"]
 GUIDANCE = CASE["guidance"]
 
 
+# General remarks that a newly presented record answers instead; a concrete question stays as asked.
+REACTIVE_INTENTS = {"other", "review_evidence", "confront_lie", "accuse_minjae"}
+CONFRONTING_TOPICS = {"lie_about_entry", "accusation"}
+TOPICS = {
+    "confront_lie": "lie_about_entry", "challenge_entry": "entry", "ask_about_seal": "seal",
+    "ask_seal_during_visit": "seal", "accuse_minjae": "accusation", "review_evidence": "evidence",
+    "begin_interview": "interview",
+}
+
+
+def topic_of(intent: str, asked_time: str | None) -> str | None:
+    if intent == "ask_whereabouts":
+        return f"whereabouts:{asked_time}" if asked_time else "whereabouts"
+    return TOPICS.get(intent)
+
+
 class GameError(Exception):
     """A player-facing refusal; the session state is unchanged."""
 
@@ -32,6 +48,9 @@ class Investigation:
         self._footage: dict | None = None
         self._told_in_chat: set[str] = set()
         self._revision = 0
+        self._referenced_turn_id: str | None = None
+        self._dialogue_turns: dict[str, int] = {}
+        self._interrogation: dict[str, dict] = {}
 
     def view(self) -> dict:
         return {
@@ -43,6 +62,8 @@ class Investigation:
             "footageTimes": self._footage_times(),
             "footage": copy.deepcopy(self._footage),
             "verdict": copy.deepcopy(self._verdict),
+            "referencedTurnId": self._referenced_turn_id,
+            "dialogueTurns": dict(self._dialogue_turns),
         }
 
     def inspect(self, target_id: str) -> dict:
@@ -120,15 +141,63 @@ class Investigation:
         self._set_selection(evidence_id)
         return self.view()
 
+    def select_turn(self, turn_id: str | None) -> dict:
+        """Quote a past line in the next question; the server checks the turn belongs to this session and NPC."""
+        self._set_reference(turn_id)
+        return self.view()
+
+    @property
+    def referenced_turn_id(self) -> str | None:
+        return self._referenced_turn_id
+
+    def interrogation(self, npc_id: str) -> dict:
+        state = self._interrogation.get(npc_id)
+        if not state:
+            return {"topic": None, "basis": None, "pressCount": 0, "lastTurnId": None}
+        return {key: copy.deepcopy(state[key]) for key in ("topic", "basis", "pressCount", "lastTurnId")}
+
+    # A confirmed line changes what the widget shows even when the notebook does not.
+    def confirm_turn(self, npc_id: str, turn_id: str) -> int:
+        self._dialogue_turns[npc_id] = self._dialogue_turns.get(npc_id, 0) + 1
+        self._interrogation.setdefault(npc_id, self._new_interrogation())["lastTurnId"] = turn_id
+        self._revision += 1
+        return self._dialogue_turns[npc_id]
+
+    def next_turn_seq(self, npc_id: str) -> int:
+        return self._dialogue_turns.get(npc_id, 0) + 1
+
+    @staticmethod
+    def _new_interrogation() -> dict:
+        return {"topic": None, "basis": None, "pressCount": 0, "lastTurnId": None, "question": None}
+
     def ask(self, *, target_id: str, intent: str, claim_id: str | None = None, claimed_entry_time: str | None = None,
-            asked_time: str | None = None, confronts_lie: bool = False) -> dict:
+            asked_time: str | None = None, confronts_lie: bool = False, press: bool = False,
+            referenced_turn: dict | None = None) -> dict:
         if target_id != SCENE["npc"]["id"]:
             raise GameError("지금은 민재에게 질문할 수 있습니다.")
 
         presented_id = self._selected_evidence_id
         if presented_id is not None and presented_id not in self._notebook:
             raise GameError("확보한 자료만 제시할 수 있습니다.")
+        if referenced_turn is not None and referenced_turn["npcId"] != target_id:
+            raise GameError("이 인물과 나눈 대화만 인용할 수 있습니다.")
         self._set_selection(None)
+        self._set_reference(None)
+        state = self._interrogation.setdefault(target_id, self._new_interrogation())
+        referenced_id = referenced_turn["id"] if referenced_turn else None
+
+        # A bare "답해" carries the last question on; a newly presented record is answered on its own terms.
+        continuing = False
+        if press and presented_id is None:
+            if state["question"] is None or state["topic"] is None:
+                return self._turn_reply(DIALOGUE["pressing"]["noTopic"], None, state, topic=None, basis=None,
+                                        importance=1, presented_id=None, referenced_id=referenced_id, same=False)
+            intent, claim_id, claimed_entry_time, asked_time = (state["question"][key] for key in
+                                                                ("intent", "claimId", "claimedEntryTime", "askedTime"))
+            confronts_lie = False
+            continuing = referenced_turn is None
+        elif press:
+            intent = "review_evidence"
 
         challenge = RULES["challenge"]
         if intent == "clarify_visit_time":
@@ -140,12 +209,37 @@ class Investigation:
         if intent == "confront_lie" and not self._admitted_entry and presented_id == challenge["evidenceId"]:
             intent = "challenge_entry"
         self._discussing_seal = intent in ("ask_about_seal", "ask_seal_during_visit")
+        # Footage or the pedestal record shown with a general remark gets a reaction to what it shows; only E02 unlocks E05.
+        reaction = DIALOGUE["evidenceReactions"].get(presented_id) if intent in REACTIVE_INTENTS else None
 
+        topic = f"evidence:{presented_id}" if reaction else topic_of(intent, asked_time)
+        if presented_id:
+            basis = {"kind": "evidence", "id": presented_id}
+        elif referenced_id:
+            basis = {"kind": "turn", "id": referenced_id}
+        elif continuing:
+            basis = state["basis"]
+        elif topic in CONFRONTING_TOPICS:
+            said = [record_id for record_id in (challenge["statementId"], RULES["initialStatementId"]) if record_id in self._notebook]
+            basis = {"kind": "statement", "id": said[0]} if said else None
+        else:
+            basis = None
+        same = continuing or (topic is not None and topic == state["topic"] and basis == state["basis"])
+        if not continuing:
+            state["question"] = {"intent": intent, "claimId": claim_id, "claimedEntryTime": claimed_entry_time,
+                                 "askedTime": asked_time}
+        turn = {"topic": topic, "basis": basis, "presented_id": presented_id, "referenced_id": referenced_id, "same": same}
+        # Repeating a confrontation, or pressing with "답해", hardens the tone; the approved statements stay as they are.
+        pressed = same and (continuing or topic in CONFRONTING_TOPICS)
+
+        if reaction:
+            line = reaction["afterAdmission" if self._admitted_entry else "beforeAdmission"]
+            return self._turn_reply(self._pressed(line, pressed), None, state, importance=2, **turn)
         if intent == "confront_lie":
-            return self._confront_lie()
-        short_reply = None
+            return {**self._confront_lie(pressed), "turn": self._commit_topic(state, importance=2, **turn)}
+        short_reply, importance = None, 2
         if intent == "begin_interview":
-            short_reply = DIALOGUE["interviewOpening"]
+            short_reply, importance = DIALOGUE["interviewOpening"], 1
         elif intent == "ask_about_seal":
             short_reply = DIALOGUE["aboutSeal"]
         elif intent == "accuse_minjae":
@@ -155,15 +249,16 @@ class Investigation:
                 short_reply = DIALOGUE["sealDuringVisit"]["afterAdmission"]
         elif intent == "review_evidence":
             short_reply = "기록은 봤어요. 이 기록에 대해 무엇을 묻고 싶은 건가요?" if presented_id else "어떤 자료를 말씀하시는 건가요?"
+            importance = 2 if presented_id else 1
         elif intent == "ask_whereabouts":
             if self._admitted_entry and asked_time:
                 replies = DIALOGUE["whereaboutsAfterAdmission"]
                 times = [time for time in replies if time == asked_time or time.endswith(f":{asked_time}")]
                 short_reply = replies[times[0]] if len(times) == 1 else DIALOGUE["unknownWhereabouts"]
         elif intent != "challenge_entry":
-            short_reply = "어느 시간에 있었던 일을 묻는 건지 조금 더 구체적으로 말씀해 주세요."
+            short_reply, importance = "어느 시간에 있었던 일을 묻는 건지 조금 더 구체적으로 말씀해 주세요.", 1
         if short_reply is not None:
-            return {"speaker": SCENE["npc"]["name"], "text": short_reply, "statementId": None}
+            return self._turn_reply(self._pressed(short_reply, pressed), None, state, importance=importance, **turn)
 
         feedback = None
         if not self._admitted_entry and intent == "challenge_entry":
@@ -178,14 +273,33 @@ class Investigation:
         elif not self._admitted_entry and intent == "ask_whereabouts" and presented_id == challenge["evidenceId"]:
             feedback = "출입 기록은 제시됐습니다. 기록을 근거로 입실을 따지려면 증거를 다시 선택한 뒤 질문하세요."
 
-        statement = self._reveal(challenge["statementId"] if self._admitted_entry else RULES["initialStatementId"])
+        statement_id = challenge["statementId"] if self._admitted_entry else RULES["initialStatementId"]
+        revealed = statement_id not in self._notebook
+        statement = self._reveal(statement_id)
         text = (f"{statement['text']}. {DIALOGUE['sealDuringVisit']['beforeAdmission']}"
                 if intent == "ask_seal_during_visit" else statement["text"])
-        return {"speaker": statement["source"], "text": text, "statementId": statement["id"],
-                "feedback": feedback or self._chat_guidance()}
+        # A statement is first said in its approved wording; only a pressed repeat gets the harder tone.
+        return {"speaker": statement["source"], "text": self._pressed(text, pressed and not revealed),
+                "statementId": statement["id"], "feedback": feedback or self._chat_guidance(),
+                "turn": self._commit_topic(state, importance=3 if revealed else 2,
+                                           revealed_id=statement["id"] if revealed else None, **turn)}
+
+    @staticmethod
+    def _pressed(text: str, pressed: bool) -> str:
+        return DIALOGUE["pressing"]["prefix"] + text if pressed else text
+
+    def _turn_reply(self, text: str, statement_id: str | None, state: dict, **turn) -> dict:
+        return {"speaker": SCENE["npc"]["name"], "text": text, "statementId": statement_id,
+                "turn": self._commit_topic(state, **turn)}
+
+    @staticmethod
+    def _commit_topic(state: dict, *, topic, basis, importance, presented_id, referenced_id, same, revealed_id=None) -> dict:
+        state.update(topic=topic, basis=basis, pressCount=state["pressCount"] + 1 if same else 0)
+        return {"topic": topic, "basis": copy.deepcopy(basis), "pressCount": state["pressCount"], "importance": importance,
+                "presentedEvidenceId": presented_id, "referencedTurnId": referenced_id, "revealedStatementId": revealed_id}
 
     # A follow-up on statements already made: the chat model may word the line, but only from what Minjae actually said.
-    def _confront_lie(self) -> dict:
+    def _confront_lie(self, pressed: bool = False) -> dict:
         initial_id, admission_id = RULES["initialStatementId"], RULES["challenge"]["statementId"]
         lines = DIALOGUE["liedAboutEntry"]
         denied = initial_id in self._notebook
@@ -194,11 +308,12 @@ class Investigation:
         else:
             line = lines["beforeAdmission"] if denied else None
         if line is None:
-            return {"speaker": SCENE["npc"]["name"], "text": lines["nothingSaid"], "statementId": None}
+            return {"speaker": SCENE["npc"]["name"], "text": self._pressed(lines["nothingSaid"], pressed), "statementId": None}
         said = [self._notebook[record_id]["text"] for record_id in (initial_id, admission_id) if record_id in self._notebook]
+        direction = f"{line['direction']} {DIALOGUE['pressing']['direction']}" if pressed else line["direction"]
         return {
-            "speaker": SCENE["npc"]["name"], "text": line["fallback"], "statementId": None,
-            "compose": {"saidStatements": said, "direction": line["direction"]},
+            "speaker": SCENE["npc"]["name"], "text": line["pressedFallback" if pressed else "fallback"], "statementId": None,
+            "compose": {"saidStatements": said, "direction": direction},
             "feedback": self._chat_guidance(),
         }
 
@@ -224,6 +339,12 @@ class Investigation:
         if self._selected_evidence_id == evidence_id:
             return
         self._selected_evidence_id = evidence_id
+        self._revision += 1
+
+    def _set_reference(self, turn_id: str | None) -> None:
+        if self._referenced_turn_id == turn_id:
+            return
+        self._referenced_turn_id = turn_id
         self._revision += 1
 
     def _reveal(self, record_id: str) -> dict:

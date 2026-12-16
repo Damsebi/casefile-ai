@@ -403,6 +403,10 @@ test("footage opens only for a time from the held pedestal record, and E01 + E03
 
 const afterDenial = "처음에 들어가지 않았다고 한 건 맞아요. 왜 그렇게 말했는지는 지금 답하고 싶지 않아요.";
 const neverDenied = "제가 들어가지 않았다고 말씀드린 적은 없어요. 들어간 건 이미 인정했잖아요.";
+// The same confrontation repeated hardens Minjae's tone without changing his position.
+const afterDenialPressed = "들어가지 않았다고 한 건 이미 인정했잖아요. 이유는 말하지 않겠다고 했어요.";
+const neverDeniedPressed = "몇 번을 물으셔도 같아요. 저는 들어가지 않았다고 한 적이 없어요.";
+const pressedDirection = /같은 추궁을 반복하고 있습니다/;
 
 function assertComposed(result, fallback, saidStatements, feedback) {
   assert.equal(result.isError, undefined);
@@ -433,6 +437,8 @@ test("the reported chat: why did you lie gets a composed reply grounded in the d
     afterDenial, [denial, admission]);
   assert.match(first.direction, /들어가지 않았다고 말한 사실은 인정하되 왜 그렇게 말했는지는 밝히지 말고/);
   assert.match(first.direction, /시각을 되묻거나 입실 시각만 반복하지 마세요/);
+  assert.doesNotMatch(first.direction, pressedDirection);
+  let pressed;
   for (const args of [
     { question: "네가 들어간 적 없다고 했잖아" },
     { intent: "confront_lie", question: "그니까 왜 거짓말했냐고" },
@@ -440,7 +446,11 @@ test("the reported chat: why did you lie gets a composed reply grounded in the d
     { intent: "accuse_minjae", question: "너 분명 안 들어갔다고 했잖아" },
     { ...challenge, question: "출입 기록 보면 18시 03분에 들어갔는데 왜 안 들어갔다고 했어?" },
   ]) {
-    assert.deepEqual(assertComposed(await session.ask(args), afterDenial, [denial, admission]), first);
+    const reply = assertComposed(await session.ask(args), afterDenialPressed, [denial, admission]);
+    assert.ok(reply.direction.startsWith(first.direction));
+    assert.match(reply.direction, pressedDirection);
+    if (pressed) assert.deepEqual(reply, pressed);
+    pressed = reply;
   }
   const after = await session.view();
   assert.deepEqual(ids(after), ["E02", "E04", "E05"]);
@@ -454,8 +464,8 @@ test("E05 on the first question: Minjae never admits a denial he did not make", 
   await session.inspect();
   await session.select();
   assertReply(await session.ask(challenge), "E05", admission, pedestalNext);
-  for (const question of ["왜 거짓말했어?", "네가 들어간 적 없다고 했잖아"]) {
-    const reply = assertComposed(await session.ask({ intent: "other", question }), neverDenied, [admission]);
+  for (const [question, fallback] of [["왜 거짓말했어?", neverDenied], ["네가 들어간 적 없다고 했잖아", neverDeniedPressed]]) {
+    const reply = assertComposed(await session.ask({ intent: "other", question }), fallback, [admission]);
     assert.match(reply.direction, /입실을 부인한 적이 없고/);
     assert.match(reply.direction, /전제를 인정하지 말고/);
   }
@@ -491,7 +501,7 @@ test("next-step guidance follows the held records and reaches the chat once per 
   await session.inspect("pedestal");
   assert.equal((await session.view()).guidance, footageNext);
   assertComposed(await session.ask({ question: "왜 거짓말했어?" }), afterDenial, [denial, admission], footageNext);
-  assertComposed(await session.ask({ question: "왜 거짓말했어?" }), afterDenial, [denial, admission]);
+  assertComposed(await session.ask({ question: "왜 거짓말했어?" }), afterDenialPressed, [denial, admission]);
   assertReply(await session.ask(), "E05", admission);
 
   await session.review("18:04:12");

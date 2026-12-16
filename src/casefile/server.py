@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import copy
 import json
 import os
 import re
 import socket
+import sqlite3
 import sys
 import uuid
 from pathlib import Path
@@ -18,7 +20,8 @@ from mcp.server.lowlevel import Server
 from mcp.server.transport_security import TransportSecuritySettings
 from starlette.responses import Response
 
-from .investigation import GameError, Investigation
+from .dialogue import DialogueStore, topic_tags
+from .investigation import CASE, SCENE, GameError, Investigation
 
 ROOT = Path(__file__).resolve().parents[2]
 WIDGET_PATH = ROOT / "dist" / "exhibition-room.html"
@@ -69,6 +72,8 @@ SNAPSHOT_SCHEMA = obj({
         "title": STRING, "source": STRING, "text": STRING, "acquiredBy": STRING,
     })},
     "selectedEvidenceId": {"anyOf": [GAME_ID, {"type": "null"}]},
+    "referencedTurnId": {"anyOf": [STRING, {"type": "null"}]},
+    "dialogueTurns": {"type": "object", "additionalProperties": {"type": "integer", "minimum": 0}},
     "guidance": NULLABLE_STRING,
     "footageTimes": {"type": "array", "items": STRING},
     "footage": {"anyOf": [obj({
@@ -102,7 +107,8 @@ ASK_DESCRIPTION = (
     "reply.direction과 reply.saidStatements만 근거로, 플레이어의 표현과 직전 대화에 맞는 민재의 대사 한 문장을 직접 작성해 ‘민재: “…”’로 표시하세요. "
     "그 밖의 사실·동기·자백·인장의 행방은 만들지 말고, 작성이 어렵거나 맥락이 부족하면 reply.text를 그대로 인용하세요. "
     "지침과 기본 대사는 플레이어에게 보이지 마세요. feedback이 있으면 인용문 다음 줄에 조사 안내로 그대로 표시하고, 도구 오류는 오류로 안내하세요. "
-    "새로운 사실이나 사건의 결론을 추가하지 마세요."
+    "새로운 사실이나 사건의 결론을 추가하지 마세요. ‘답해’처럼 짧은 재촉도 원문 그대로 보내면 서버가 직전 질문을 이어받습니다. "
+    "referencedTurn이 있으면 플레이어가 화면에서 인용한 민재의 앞선 발언 원문이며, 함께 제시된 증거와는 별개입니다."
 )
 INTENT_DESCRIPTION = (
     "‘민재 심문’은 begin_interview, 행적·입실 여부 문의나 ‘5분엔 뭘 했지?’ 같은 시각별 행적 질문은 ask_whereabouts, "
@@ -124,6 +130,19 @@ ASK_INPUT = strict({
     "claimedEntryTime": {"anyOf": [{"type": "string", "pattern": r"^(?:[01]\d|2[0-3]):[0-5]\d$"}, {"type": "null"}],
                          "description": "플레이어가 그 입실 주장에 직접 명시한 시각만 HH:mm으로 정규화합니다. 시각을 생략하면 null이며 다른 자료의 시각을 보충하지 마세요."},
 }, required=["sessionId", "targetId", "intent", "claimId", "claimedEntryTime"])
+
+# A bare demand to answer carries on the last question instead of starting a new one.
+PRESS_PATTERN = re.compile(
+    r"^(?:거짓말\s*(?:말고|하지\s*말고)\s*)?(?:(?:빨리|어서|얼른|똑바로|제대로)\s*)?"
+    r"(?:(?:대답|답|말)\s*(?:해|해요|해\s*봐|해\s*줘|해\s*주세요|하세요|해라|하라고|하라니까)"
+    r"|왜\s*(?:대답|답|말)을?\s*안\s*해|그래서(?:요)?|그니까(?:요)?|그러니까(?:요)?)[\s.!?…~]*$")
+STORE_FAILED = "대화를 저장하지 못했습니다. 수사 노트와 증거 선택은 그대로입니다. 잠시 후 같은 질문을 다시 보내 주세요."
+REQUEST_ID_KEY = "casefile/requestId"
+
+
+def presses(question: str) -> bool:
+    return PRESS_PATTERN.match(question) is not None
+
 
 # Only phrases that hold an earlier statement against Minjae; "거짓말 말고 …" just prefixes another question.
 LIE_PATTERN = re.compile(
@@ -203,16 +222,28 @@ class SessionError(GameError):
     pass
 
 
-def create_mcp_server(sessions: dict[str, dict], widget_html: str) -> Server:
+def create_mcp_server(sessions: dict[str, dict], widget_html: str, store: DialogueStore) -> Server:
     def require_session(args: dict, requires_widget_key: bool) -> dict:
         session = sessions.get(args["sessionId"])
         if not session or (requires_widget_key and session["widgetKey"] != args.get("widgetKey")):
             raise SessionError("조사 세션에 연결할 수 없습니다. 사건을 다시 열어 주세요.")
         return session
 
-    def open_game(_args: dict) -> ToolResult:
+    def stored(action):
+        try:
+            return action()
+        except sqlite3.Error as error:
+            print(f"casefile-ai dialogue store error: {error}", file=sys.stderr, flush=True)
+            raise GameError(STORE_FAILED) from error
+
+    def require_npc(npc_id: str) -> None:
+        if npc_id != SCENE["npc"]["id"]:
+            raise GameError("이 인물과 나눈 대화가 없습니다.")
+
+    def open_game(_args: dict, _call: dict) -> ToolResult:
         session_id, widget_key = str(uuid.uuid4()), str(uuid.uuid4())
         game = Investigation()
+        stored(lambda: store.open_session(session_id, CASE["id"]))
         sessions[session_id] = {"game": game, "widgetKey": widget_key}
         return ToolResult(
             structured_content={"sessionId": session_id},
@@ -220,17 +251,34 @@ def create_mcp_server(sessions: dict[str, dict], widget_html: str) -> Server:
             _meta={"widgetKey": widget_key, "snapshot": game.view()},
         )
 
-    def ask_minjae(args: dict) -> ToolResult:
+    def ask_minjae(args: dict, call: dict) -> ToolResult:
         session = require_session(args, False)
-        game = session["game"]
+        session_id, npc_id, request_id = args["sessionId"], args["targetId"], call["requestId"]
+        # A resent request returns the turn it already confirmed instead of asking again.
+        replayed = request_id and stored(lambda: store.replayed_result(session_id, request_id))
+        if replayed:
+            return ToolResult(structured_content=replayed["structuredContent"],
+                              content=[text(message) for message in replayed["content"]],
+                              _meta={"widgetKey": session["widgetKey"], "snapshot": session["game"].view(),
+                                     "dialogue": {**replayed["dialogue"], "replayed": True}})
+
+        # Work on a copy: the notebook, selections and interrogation state change only once the turn is stored.
+        game = copy.deepcopy(session["game"])
+        referenced = None
+        if game.referenced_turn_id:
+            referenced = stored(lambda: store.get_turn(session_id, npc_id, game.referenced_turn_id))
+            if referenced is None:
+                raise GameError("인용한 발언을 이 조사 세션의 기록에서 찾을 수 없습니다. 발언을 다시 선택해 주세요.")
         question = args.get("question") or ""
         asked_time = read_question_time(question)
         specific = asks_specific(question, asked_time)
         intent = resolve_dialogue_intent("other" if args["intent"] == "confront_lie" and specific else args["intent"],
                                          question, asked_time)
-        reply = game.ask(target_id=args["targetId"], intent=intent, claim_id=args["claimId"],
+        reply = game.ask(target_id=npc_id, intent=intent, claim_id=args["claimId"],
                          claimed_entry_time=args["claimedEntryTime"], asked_time=asked_time,
-                         confronts_lie=not specific and confronts_lie(question))
+                         confronts_lie=not specific and confronts_lie(question), press=presses(question),
+                         referenced_turn=referenced)
+        turn = reply.pop("turn")
         feedback, compose = reply.pop("feedback", None), reply.pop("compose", None)
         message = f"{reply['speaker']}: “{reply['text']}”"
         if compose:
@@ -238,16 +286,56 @@ def create_mcp_server(sessions: dict[str, dict], widget_html: str) -> Server:
             said = " / ".join(f"“{line}”" for line in compose["saidStatements"])
             message = (f"[민재 대사 작성] {compose['direction']}\n민재가 이 대화에서 실제로 한 말: {said}\n"
                        f"작성이 어려우면 기본 대사를 그대로 인용: {message}")
-        structured = {"sessionId": args["sessionId"], "reply": reply}
-        content = [text(message)]
+        structured = {"sessionId": session_id, "reply": reply}
+        if referenced:
+            structured["referencedTurn"] = {"turnId": referenced["id"], "speaker": referenced["speaker"], "text": referenced["text"]}
+            message = f"[플레이어가 인용한 {referenced['speaker']}의 앞선 발언] “{referenced['text']}”\n{message}"
+        messages = [message] + ([feedback] if feedback else [])
         if feedback:
             structured["feedback"] = feedback
-            content.append(text(feedback))
-        return ToolResult(structured_content=structured, content=content,
-                                    _meta={"widgetKey": session["widgetKey"], "snapshot": game.view()})
+
+        turn_id = str(uuid.uuid4())
+        seq = game.next_turn_seq(npc_id)
+        exclude = (referenced["id"],) if referenced else ()
+        recalled = stored(lambda: store.search(session_id, npc_id, question, exclude=exclude))
+        game.confirm_turn(npc_id, turn_id)
+        dialogue = {
+            "turnId": turn_id, "seq": seq, "presentedEvidenceId": turn["presentedEvidenceId"],
+            "referencedTurnId": turn["referencedTurnId"], "interrogation": game.interrogation(npc_id),
+            "recalledTurns": [{key: found[key] for key in ("id", "seq", "speaker", "text", "topic", "importance", "score")}
+                              for found in recalled],
+        }
+        raw_question = call["raw"].get("question")
+        stored(lambda: store.save_turn({
+            "id": turn_id, "sessionId": session_id, "npcId": npc_id, "seq": seq, "requestId": request_id,
+            # The question as MCP delivered it, before trimming; an omitted question is kept empty.
+            "question": raw_question if isinstance(raw_question, str) else "",
+            "speaker": reply["speaker"], "text": reply["text"], "topic": turn["topic"],
+            "tags": topic_tags(question, reply["text"]), "importance": turn["importance"],
+            "statementId": reply["statementId"], "revealedStatementId": turn["revealedStatementId"],
+            "presentedEvidenceId": turn["presentedEvidenceId"], "referencedTurnId": turn["referencedTurnId"],
+        }, {"structuredContent": structured, "content": messages, "dialogue": dialogue}))
+        session["game"] = game
+        return ToolResult(structured_content=structured, content=[text(message) for message in messages],
+                          _meta={"widgetKey": session["widgetKey"], "snapshot": game.view(), "dialogue": dialogue})
+
+    def read_dialogue(args: dict, _call: dict) -> ToolResult:
+        require_session(args, True)
+        require_npc(args["npcId"])
+        turns = stored(lambda: store.turns(args["sessionId"], args["npcId"], args.get("afterSeq", 0)))
+        fields = ("id", "seq", "question", "speaker", "text", "statementId", "presentedEvidenceId", "referencedTurnId")
+        return ToolResult(structured_content={"npcId": args["npcId"], "turns": [{key: turn[key] for key in fields} for turn in turns]},
+                          content=[])
+
+    def reference_turn(game: Investigation, args: dict) -> dict:
+        require_npc(args["npcId"])
+        turn_id = args["turnId"]
+        if turn_id is not None and stored(lambda: store.get_turn(args["sessionId"], args["npcId"], turn_id)) is None:
+            raise GameError("이 조사 세션에서 이 인물이 한 발언만 인용할 수 있습니다.")
+        return game.select_turn(turn_id)
 
     def widget_tool(action):
-        def handle(args: dict) -> ToolResult:
+        def handle(args: dict, _call: dict) -> ToolResult:
             return ToolResult(structured_content=action(require_session(args, True)["game"], args), content=[])
         return handle
 
@@ -282,8 +370,21 @@ def create_mcp_server(sessions: dict[str, dict], widget_html: str) -> Server:
         }, False, lambda game, args: game.submit_conclusion(args["suspectId"], args["removedAt"], args["evidenceIds"])),
         widget("casefile_select_evidence", "다음 질문에 제시할 증거 선택", {"evidenceId": {"anyOf": [GAME_ID, {"type": "null"}]}},
                False, lambda game, args: game.select_evidence(args["evidenceId"])),
+        widget("casefile_reference_turn", "다음 질문에 인용할 과거 발언 선택",
+               {"npcId": GAME_ID, "turnId": {"anyOf": [UUID, {"type": "null"}]}}, False, reference_turn),
+        tool("casefile_read_dialogue", "인물별 대화 기록 읽기",
+             strict({"sessionId": UUID, "widgetKey": UUID, "npcId": GAME_ID, "afterSeq": {"type": "integer", "minimum": 0}},
+                    required=["sessionId", "widgetKey", "npcId"]),
+             obj({"npcId": GAME_ID, "turns": {"type": "array", "items": obj({
+                 "id": UUID, "seq": {"type": "integer", "minimum": 1}, "question": STRING, "speaker": STRING, "text": STRING,
+                 "statementId": {"anyOf": [GAME_ID, {"type": "null"}]},
+                 "presentedEvidenceId": {"anyOf": [GAME_ID, {"type": "null"}]},
+                 "referencedTurnId": {"anyOf": [UUID, {"type": "null"}]},
+             })}}), True, True, APP_ONLY, read_dialogue),
         tool("casefile_ask_minjae", "민재에게 질문", ASK_INPUT,
-             obj({"sessionId": UUID, "reply": REPLY_SCHEMA, "feedback": STRING}, optional=("feedback",)),
+             obj({"sessionId": UUID, "reply": REPLY_SCHEMA, "feedback": STRING,
+                  "referencedTurn": obj({"turnId": UUID, "speaker": STRING, "text": STRING})},
+                 optional=("feedback", "referencedTurn")),
              False, False, MODEL_UI, ask_minjae, ASK_DESCRIPTION),
     ])
 
@@ -294,7 +395,11 @@ def create_mcp_server(sessions: dict[str, dict], widget_html: str) -> Server:
         if params.name not in tools:
             return tool_error(f"알 수 없는 도구입니다: {params.name}")
         _, validator, handler = tools[params.name]
-        args = params.arguments or {}
+        raw = params.arguments or {}
+        args = raw
+        request_id = (params.meta or {}).get(REQUEST_ID_KEY)
+        if request_id is not None and not (isinstance(request_id, str) and 0 < len(request_id) <= 128):
+            return tool_error(f"_meta.{REQUEST_ID_KEY}는 1~128자 문자열이어야 합니다.")
         if isinstance(args.get("question"), str):
             # Trimmed before the length check, as the previous zod schema did.
             args = {**args, "question": args["question"].strip()}
@@ -303,7 +408,7 @@ def create_mcp_server(sessions: dict[str, dict], widget_html: str) -> Server:
             where = ".".join(str(part) for part in problem.path) or "입력"
             return tool_error(f"입력 형식이 올바르지 않습니다 ({where}): {problem.message}")
         try:
-            return handler(args)
+            return handler(args, {"raw": raw, "requestId": request_id})
         except GameError as error:
             return tool_error(str(error))
 
@@ -332,7 +437,8 @@ def create_app():
         raise SystemExit(f"위젯 빌드가 없습니다 ({WIDGET_PATH}). 먼저 npm.cmd run build를 실행하세요.")
     # shortcut: sessions are process-local for this playtest. Use a shared store for multi-instance hosting.
     sessions: dict[str, dict] = {}
-    server = create_mcp_server(sessions, WIDGET_PATH.read_text(encoding="utf-8"))
+    store = DialogueStore(os.environ.get("CASEFILE_DB") or ROOT / "data" / "casefile.sqlite3")
+    server = create_mcp_server(sessions, WIDGET_PATH.read_text(encoding="utf-8"), store)
     mcp_app = server.streamable_http_app(
         json_response=True, stateless_http=True,
         transport_security=TransportSecuritySettings(

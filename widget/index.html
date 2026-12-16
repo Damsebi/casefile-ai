@@ -56,6 +56,12 @@
         <ol id="notebook" aria-live="polite"></ol>
       </section>
     </div>
+    <section class="dialogue" aria-labelledby="dialogue-title">
+      <h2 id="dialogue-title"><span id="dialogue-npc">민재</span>와의 대화 <span id="dialogue-count" aria-label="발언 수">0</span></h2>
+      <p id="dialogue-hint" class="muted">발언을 고르면 다음 질문에 인용합니다. 증거 선택과는 따로 전달됩니다.</p>
+      <p id="dialogue-empty" class="muted">아직 나눈 대화가 없습니다.</p>
+      <ol id="dialogue-log" aria-live="polite"></ol>
+    </section>
     <section id="footage-panel" class="footage" aria-labelledby="footage-title" hidden>
       <h2 id="footage-title">작업대 영상 패널</h2>
       <p id="footage-hint" class="muted">조회할 시각이 없습니다. 받침대를 조사해 기록된 시각을 확인하세요.</p>
@@ -121,6 +127,16 @@
       <div class="note-heading"><span class="note-id"></span><strong class="note-title"></strong></div>
       <p class="note-source"></p>
       <p class="note-text"></p>
+    </li>
+  </template>
+  <template id="turn-template">
+    <li class="turn">
+      <p class="turn-question">나: <span class="turn-question-text"></span></p>
+      <p class="turn-line"><strong class="turn-speaker"></strong> <span class="turn-text"></span></p>
+      <div class="turn-footer">
+        <span class="turn-meta"></span>
+        <button type="button" class="turn-quote" aria-pressed="false">인용</button>
+      </div>
     </li>
   </template>
   <!-- script -->

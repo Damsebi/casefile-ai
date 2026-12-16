@@ -1,4 +1,7 @@
 import { once } from "node:events";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { startPythonServer } from "../scripts/python-server.mjs";
@@ -15,14 +18,18 @@ export const challenge = {
   claimedEntryTime: "18:03",
 };
 
-export async function createHarness(t) {
+// databaseFile: keep the dialogue in a SQLite file the test can open too; otherwise it stays in memory.
+export async function createHarness(t, { databaseFile = false } = {}) {
+  const directory = databaseFile ? mkdtempSync(join(tmpdir(), "casefile-dialogue-")) : null;
+  const database = directory ? join(directory, "dialogue.sqlite3") : ":memory:";
   // Every scenario runs against the real Python MCP server over HTTP.
-  const server = startPythonServer(0);
+  const server = startPythonServer(0, { settings: { ...process.env, CASEFILE_DB: database } });
   t.after(async () => {
     if (server.child.exitCode === null) {
       server.child.kill();
       await once(server.child, "exit");
     }
+    if (directory) rmSync(directory, { recursive: true, force: true });
   });
   const url = new URL(await server.ready);
 
@@ -49,15 +56,20 @@ export async function createHarness(t) {
       submit: (evidenceIds, suspectId = "minjae", removedAt = "18:04:12") =>
         call("casefile_submit_conclusion", { suspectId, removedAt, evidenceIds }),
       select: (evidenceId = "E02") => call("casefile_select_evidence", { evidenceId }),
-      ask: (args = {}) => model.callTool({
+      ask: (args = {}, requestId) => model.callTool({
         name: "casefile_ask_minjae",
         arguments: {
           sessionId, targetId: "minjae", question: "그 시간에 전시실에 들어갔어요?",
           intent: "ask_whereabouts", claimId: null, claimedEntryTime: null, ...args,
         },
+        ...(requestId && { _meta: { "casefile/requestId": requestId } }),
       }),
+      dialogue: async (afterSeq) => (await call("casefile_read_dialogue", {
+        npcId: "minjae", ...(afterSeq !== undefined && { afterSeq }),
+      })).structuredContent.turns,
+      reference: (turnId, npcId = "minjae") => call("casefile_reference_turn", { npcId, turnId }),
     };
   }
 
-  return { open, model, widget };
+  return { open, model, widget, database };
 }

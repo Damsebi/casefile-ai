@@ -1,5 +1,6 @@
 import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
+import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
@@ -15,7 +16,11 @@ export function pythonExecutable(settings = process.env) {
 export function startPythonServer(port, { settings = process.env, stdio = "pipe" } = {}) {
   const child = spawn(pythonExecutable(settings), ["-m", "casefile", String(port)], {
     cwd: root,
-    env: { ...process.env, PYTHONPATH: fileURLToPath(new URL("../src", import.meta.url)), PYTHONUTF8: "1", PYTHONUNBUFFERED: "1" },
+    env: {
+      ...process.env, PYTHONPATH: fileURLToPath(new URL("../src", import.meta.url)), PYTHONUTF8: "1", PYTHONUNBUFFERED: "1",
+      // The dialogue database path in .env.local is relative to where npm was started, not to the server.
+      ...(settings.CASEFILE_DB && { CASEFILE_DB: settings.CASEFILE_DB === ":memory:" ? ":memory:" : resolve(settings.CASEFILE_DB) }),
+    },
     stdio: ["ignore", "pipe", stdio === "inherit" ? "inherit" : "pipe"],
     windowsHide: true,
   });

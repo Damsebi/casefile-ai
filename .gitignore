@@ -3,6 +3,7 @@
 /dist/
 /.venv/
 __pycache__/
+/data/
 /.env
 /.env.*
 !/.env.example
