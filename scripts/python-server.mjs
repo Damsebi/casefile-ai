@@ -1,4 +1,7 @@
 import { spawn } from "node:child_process";
+import { once } from "node:events";
+import { connect } from "node:net";
+import { setTimeout as delay } from "node:timers/promises";
 import { existsSync } from "node:fs";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -39,5 +42,27 @@ export function startPythonServer(port, { settings = process.env, stdio = "pipe"
     child.once("exit", (code) => reject(Object.assign(new Error(
       `Python MCP 서버가 시작 전에 종료됐습니다 (${code}).${output.trim() ? `\n${output.trim()}` : ""}`), { exitCode: code })));
   });
-  return { child, ready };
+  // On Windows the venv's python.exe is a launcher: the server is its child and ends a moment after the launcher does.
+  async function stop() {
+    const url = await ready.catch(() => null);
+    if (child.exitCode === null && child.signalCode === null) {
+      const exited = once(child, "exit");
+      child.kill();
+      await exited;
+    }
+    if (url) await portClosed(Number(new URL(url).port));
+  }
+  return { child, ready, stop };
+}
+
+async function portClosed(port, timeoutMs = 10_000) {
+  for (const deadline = Date.now() + timeoutMs; Date.now() < deadline; await delay(50)) {
+    const open = await new Promise((resolve) => {
+      const socket = connect({ host: "127.0.0.1", port });
+      socket.once("connect", () => { socket.destroy(); resolve(true); });
+      socket.once("error", () => resolve(false));
+    });
+    if (!open) return;
+  }
+  throw new Error(`Python MCP 서버가 127.0.0.1:${port}에서 종료되지 않았습니다.`);
 }

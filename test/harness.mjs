@@ -1,4 +1,3 @@
-import { once } from "node:events";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -25,11 +24,9 @@ export async function createHarness(t, { databaseFile = false } = {}) {
   // Every scenario runs against the real Python MCP server over HTTP.
   const server = startPythonServer(0, { settings: { ...process.env, CASEFILE_DB: database } });
   t.after(async () => {
-    if (server.child.exitCode === null) {
-      server.child.kill();
-      await once(server.child, "exit");
-    }
-    if (directory) rmSync(directory, { recursive: true, force: true });
+    // Wait for the server itself, not only its launcher, so it no longer holds the database file.
+    await server.stop();
+    if (directory) rmSync(directory, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   });
   const url = new URL(await server.ready);
 

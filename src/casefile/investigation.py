@@ -18,7 +18,7 @@ SOLUTION = CASE["solution"]
 GUIDANCE = CASE["guidance"]
 
 
-# General remarks that a newly presented record answers instead; a concrete question stays as asked.
+# General remarks that a presented record answers on its own; a concrete question is answered after the reaction.
 REACTIVE_INTENTS = {"other", "review_evidence", "confront_lie", "accuse_minjae"}
 CONFRONTING_TOPICS = {"lie_about_entry", "accusation"}
 TOPICS = {
@@ -209,10 +209,13 @@ class Investigation:
         if intent == "confront_lie" and not self._admitted_entry and presented_id == challenge["evidenceId"]:
             intent = "challenge_entry"
         self._discussing_seal = intent in ("ask_about_seal", "ask_seal_during_visit")
-        # Footage or the pedestal record shown with a general remark gets a reaction to what it shows; only E02 unlocks E05.
-        reaction = DIALOGUE["evidenceReactions"].get(presented_id) if intent in REACTIVE_INTENTS else None
+        # Presented footage or the pedestal record always gets a reaction to what it shows, then the question
+        # is answered as usual; the reversal still depends only on the access log (E02).
+        reactions = DIALOGUE["evidenceReactions"].get(presented_id)
+        reaction = reactions["afterAdmission" if self._admitted_entry else "beforeAdmission"] if reactions else None
+        reacts_alone = reaction is not None and intent in REACTIVE_INTENTS
 
-        topic = f"evidence:{presented_id}" if reaction else topic_of(intent, asked_time)
+        topic = f"evidence:{presented_id}" if reacts_alone else topic_of(intent, asked_time)
         if presented_id:
             basis = {"kind": "evidence", "id": presented_id}
         elif referenced_id:
@@ -232,9 +235,8 @@ class Investigation:
         # Repeating a confrontation, or pressing with "답해", hardens the tone; the approved statements stay as they are.
         pressed = same and (continuing or topic in CONFRONTING_TOPICS)
 
-        if reaction:
-            line = reaction["afterAdmission" if self._admitted_entry else "beforeAdmission"]
-            return self._turn_reply(self._pressed(line, pressed), None, state, importance=2, **turn)
+        if reacts_alone:
+            return self._turn_reply(self._pressed(reaction, pressed), None, state, importance=2, **turn)
         if intent == "confront_lie":
             return {**self._confront_lie(pressed), "turn": self._commit_topic(state, importance=2, **turn)}
         short_reply, importance = None, 2
@@ -258,7 +260,8 @@ class Investigation:
         elif intent != "challenge_entry":
             short_reply, importance = "어느 시간에 있었던 일을 묻는 건지 조금 더 구체적으로 말씀해 주세요.", 1
         if short_reply is not None:
-            return self._turn_reply(self._pressed(short_reply, pressed), None, state, importance=importance, **turn)
+            return self._turn_reply(self._after(reaction, self._pressed(short_reply, pressed)), None, state,
+                                    importance=max(importance, 2) if reaction else importance, **turn)
 
         feedback = None
         if not self._admitted_entry and intent == "challenge_entry":
@@ -279,10 +282,14 @@ class Investigation:
         text = (f"{statement['text']}. {DIALOGUE['sealDuringVisit']['beforeAdmission']}"
                 if intent == "ask_seal_during_visit" else statement["text"])
         # A statement is first said in its approved wording; only a pressed repeat gets the harder tone.
-        return {"speaker": statement["source"], "text": self._pressed(text, pressed and not revealed),
+        return {"speaker": statement["source"], "text": self._after(reaction, self._pressed(text, pressed and not revealed)),
                 "statementId": statement["id"], "feedback": feedback or self._chat_guidance(),
                 "turn": self._commit_topic(state, importance=3 if revealed else 2,
                                            revealed_id=statement["id"] if revealed else None, **turn)}
+
+    @staticmethod
+    def _after(reaction: str | None, text: str) -> str:
+        return f"{reaction} {text}" if reaction else text
 
     @staticmethod
     def _pressed(text: str, pressed: bool) -> str:

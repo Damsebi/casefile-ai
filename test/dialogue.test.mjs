@@ -7,6 +7,9 @@ const ids = (snapshot) => snapshot.notebook.map(({ id }) => id);
 const leftAt = "그 시각에 전시실을 나간 것으로 출입 기록에 나와요.";
 const sealBefore = `${denial}. 인장이 거기 있었는지는 제가 답할 수 없어요.`;
 const notPresented = "이번 질문에 출입 기록이 제시되지 않았습니다. 화면에서 E02를 선택한 뒤 다시 물어보세요.";
+const footageBefore = "영상 속 사람이 손을 뻗는 건 보이네요. 그래도 손에 뭘 쥐었는지는 가림판에 가려서 안 보이잖아요.";
+const footageAfter = "받침대 쪽으로 손을 뻗은 건 맞아요. 손에 뭘 쥐었는지는 영상에도 안 보이잖아요.";
+const sawSeal = "받침대 옆에 있었던 건 맞아요. 그때 인장을 봤는지까지는 말씀드리고 싶지 않아요.";
 
 test("turns keep the raw question and the full line, and two lines tied to E04 stay separate", async (t) => {
   const harness = await createHarness(t);
@@ -113,15 +116,13 @@ test("a demand to answer continues the topic, while a new topic or record is ans
   await session.review("18:04:12");
   await session.select("E03");
   const footage = await session.ask({ intent: "other", question: "답해" });
-  assert.deepEqual(footage.structuredContent.reply, {
-    speaker: "민재", statementId: null,
-    text: "영상 속 사람이 손을 뻗는 건 보이네요. 그래도 손에 뭘 쥐었는지는 가림판에 가려서 안 보이잖아요.",
-  });
+  assert.deepEqual(footage.structuredContent.reply, { speaker: "민재", statementId: null, text: footageBefore });
   assert.deepEqual(interrogation(footage).basis, { kind: "evidence", id: "E03" });
   assert.equal(footage._meta.dialogue.presentedEvidenceId, "E03");
   await session.select("E03");
   const footageChallenge = await session.ask(challenge);
-  assert.deepEqual([footageChallenge.structuredContent.reply.statementId, footageChallenge.structuredContent.feedback], ["E04", notPresented]);
+  assert.deepEqual(footageChallenge.structuredContent.reply, { speaker: "민재", statementId: "E04", text: `${footageBefore} ${denial}` });
+  assert.equal(footageChallenge.structuredContent.feedback, notPresented);
 
   // A record mentioned earlier is context only; this question presents nothing.
   const pressedChallenge = await session.ask({ intent: "other", question: "대답해" });
@@ -136,7 +137,7 @@ test("a demand to answer continues the topic, while a new topic or record is ans
   assert.deepEqual([admitted.structuredContent.reply.statementId, admitted._meta.dialogue.presentedEvidenceId], ["E05", "E02"]);
   await session.select("E03");
   const after = await session.ask({ intent: "other", question: "이 영상 봐" });
-  assert.equal(after.structuredContent.reply.text, "받침대 쪽으로 손을 뻗은 건 맞아요. 손에 뭘 쥐었는지는 영상에도 안 보이잖아요.");
+  assert.equal(after.structuredContent.reply.text, footageAfter);
   assert.equal((await session.submit(["E01", "E03"])).structuredContent.verdict.ending, ending);
 });
 
@@ -173,4 +174,32 @@ test("a failed save keeps the notebook and selection, and a resent request is st
   assert.deepEqual((await session.dialogue()).map(({ seq, text }) => [seq, text]), [[1, admission], [2, admission]]);
   await session.inspect("pedestal");
   assert.equal((await session.submit(["E01", "E02"])).structuredContent.verdict.ending, ending);
+});
+
+test("footage presented with a concrete question gets a reaction first, then the question's own answer", async (t) => {
+  const session = await (await createHarness(t)).open();
+  const question = { intent: "other", question: "영상에 인장 쪽으로 손을 뻗는 동작이 보여. 그때 인장은 봤어?" };
+  await session.inspect("pedestal");
+  await session.review("18:04:12");
+  await session.inspect();
+
+  await session.select("E03");
+  const before = await session.ask(question);
+  assert.deepEqual(before.structuredContent.reply, { speaker: "민재", statementId: "E04", text: `${footageBefore} ${sealBefore}` });
+  assert.equal(before._meta.dialogue.presentedEvidenceId, "E03");
+  assert.deepEqual(before._meta.dialogue.interrogation.basis, { kind: "evidence", id: "E03" });
+  const held = await session.view();
+  assert.deepEqual([ids(held), held.selectedEvidenceId], [["E01", "E03", "E02", "E04"], null]);
+
+  await session.select("E03");
+  const lie = await session.ask({ intent: "confront_lie", question: "영상에 너 찍혔잖아. 왜 거짓말했어?" });
+  assert.deepEqual([lie.structuredContent.reply.text, lie.structuredContent.reply.statementId], [footageBefore, null]);
+  assert.equal((await session.view()).notebook.some(({ id }) => id === "E05"), false);
+
+  await session.select();
+  assert.equal((await session.ask(challenge)).structuredContent.reply.statementId, "E05");
+  await session.select("E03");
+  const after = await session.ask(question);
+  assert.deepEqual(after.structuredContent.reply, { speaker: "민재", statementId: null, text: `${footageAfter} ${sawSeal}` });
+  assert.deepEqual((await session.dialogue()).map(({ text }) => text).slice(-1), [`${footageAfter} ${sawSeal}`]);
 });
