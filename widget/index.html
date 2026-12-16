@@ -39,6 +39,11 @@
             <span id="pedestal-name">받침대</span>
             <span id="pedestal-state" class="hotspot-state">조사하기</span>
           </button>
+          <button type="button" id="video-panel" class="hotspot" aria-expanded="false" aria-controls="footage-panel" disabled>
+            <span class="monitor" aria-hidden="true"></span>
+            <span id="video-panel-name">작업대 영상</span>
+            <span id="video-panel-state" class="hotspot-state">패널 열기</span>
+          </button>
         </div>
         <div class="person">
           <div class="portrait" aria-hidden="true"><span></span></div>
@@ -51,6 +56,29 @@
         <ol id="notebook" aria-live="polite"></ol>
       </section>
     </div>
+    <section id="footage-panel" class="footage" aria-labelledby="footage-title" hidden>
+      <h2 id="footage-title">작업대 영상 패널</h2>
+      <p id="footage-hint" class="muted">조회할 시각이 없습니다. 받침대를 조사해 기록된 시각을 확인하세요.</p>
+      <div id="footage-query" class="footage-query" hidden>
+        <label>기록에서 조회할 시각 <select id="footage-time"></select></label>
+        <button type="button" id="footage-search">영상 조회</button>
+      </div>
+      <p id="footage-status" class="footage-status" role="status"></p>
+      <figure id="footage-view" class="footage-view" hidden>
+        <div id="footage-stage" class="footage-stage" role="img" aria-labelledby="footage-caption">
+          <div class="room" aria-hidden="true"><div class="door"></div></div>
+          <div class="fs-plinth" aria-hidden="true"></div>
+          <div class="fs-actor" aria-hidden="true"><span class="fs-head"></span><span class="fs-body"></span><span class="fs-arm"></span></div>
+          <div class="fs-screen" aria-hidden="true"></div>
+          <p id="footage-rec" class="fs-rec" aria-hidden="true"></p>
+        </div>
+        <figcaption id="footage-caption"></figcaption>
+        <div class="footage-controls">
+          <button type="button" id="footage-play">재생</button>
+          <div id="footage-frames" class="footage-frames"></div>
+        </div>
+      </figure>
+    </section>
     <p id="guidance" class="guidance" role="status" hidden></p>
     <section class="evidence" aria-labelledby="evidence-title">
       <div>

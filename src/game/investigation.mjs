@@ -11,6 +11,7 @@ export class Investigation {
   #admittedEntry = false;
   #discussingSeal = false;
   #verdict = null;
+  #footage = null;
   #revision = 0;
 
   view() {
@@ -20,6 +21,8 @@ export class Investigation {
       notebook: [...this.#notebook.values()].map((record) => ({ ...record })),
       selectedEvidenceId: this.#selectedEvidenceId,
       guidance: this.#nextStep() ?? null,
+      footageTimes: this.#footageTimes(),
+      footage: structuredClone(this.#footage),
       verdict: structuredClone(this.#verdict),
     };
   }
@@ -29,6 +32,24 @@ export class Investigation {
     if (!recordId) throw new GameError("이곳은 조사할 수 없습니다.");
     this.#reveal(recordId);
     return this.view();
+  }
+
+  // The clip and E03 are released only for a time read from a record this session holds.
+  reviewFootage(time) {
+    const { clipTime, recordId, frames } = rules.footage;
+    if (this.#footageTimes().length === 0) throw new GameError(guidance.noFootageTime);
+    if (!this.#footageTimes().includes(time)) throw new GameError("확보한 기록에 나온 시각만 조회할 수 있습니다.");
+    if (time !== clipTime) throw new GameError(`${time} 전후로 저장된 작업대 영상이 없습니다.`);
+    if (!this.#footage) {
+      this.#footage = { time, frames };
+      this.#revision += 1;
+    }
+    this.#reveal(recordId);
+    return this.view();
+  }
+
+  #footageTimes() {
+    return Object.entries(rules.footage.timesByRecord).flatMap(([id, times]) => (this.#notebook.has(id) ? times : []));
   }
 
   // Judged only from this session's notebook; the ending is released only in a solved verdict.

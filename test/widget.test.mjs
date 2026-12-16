@@ -4,7 +4,7 @@ import { build } from "esbuild";
 import { chromium } from "playwright-core";
 import { admission, challenge, createHarness, denial, ending, pedestalNext } from "./harness.mjs";
 
-test("pinned and inline follow-up widgets render the same chat session", { timeout: 30_000 }, async (t) => {
+async function openWidget(t) {
   const harness = await createHarness(t);
   const session = await harness.open();
   const { resources: [resource] } = await harness.model.listResources();
@@ -65,6 +65,11 @@ test("pinned and inline follow-up widgets render the same chat session", { timeo
   await page.evaluate(({ html, result }) => window.startCasefileWidget(html, result, "opening", ["inline", "pip"]), {
     html: content.text, result: session.result,
   });
+  return { harness, session, content, page, errors };
+}
+
+test("pinned and inline follow-up widgets render the same chat session", { timeout: 30_000 }, async (t) => {
+  const { harness, session, content, page, errors } = await openWidget(t);
 
   const widget = page.frameLocator("iframe");
   await widget.getByRole("heading", { name: "닫힌 전시실의 인장" }).waitFor();
@@ -153,5 +158,56 @@ test("pinned and inline follow-up widgets render the same chat session", { timeo
   assert.equal(await latest.locator("html").evaluate((html) => html.scrollWidth <= html.clientWidth), true);
   await page.locator("#opening").scrollIntoViewIfNeeded();
   await page.frameLocator("#opening").getByText(ending, { exact: true }).waitFor({ timeout: 6_000 });
+  assert.deepEqual(errors, []);
+});
+
+test("footage path: pedestal time, sandboxed clip and E01 + E03 conclusion", { timeout: 30_000 }, async (t) => {
+  const { session, page, errors } = await openWidget(t);
+  const widget = page.frameLocator("#opening");
+  const panel = widget.locator("#footage-panel");
+  await widget.getByRole("heading", { name: "닫힌 전시실의 인장" }).waitFor();
+
+  await widget.getByRole("button", { name: /작업대 영상/ }).click();
+  await panel.getByText("조회할 시각이 없습니다. 받침대를 조사해 기록된 시각을 확인하세요.").waitFor();
+  assert.equal(await widget.locator("#footage-query").isVisible(), false);
+  assert.equal(await widget.locator("#footage-view").isVisible(), false);
+
+  await widget.getByRole("button", { name: /받침대/ }).click();
+  await widget.getByText("E01", { exact: true }).waitFor();
+  const time = panel.getByLabel("기록에서 조회할 시각");
+  assert.deepEqual(await time.locator("option").allTextContents(), ["시각을 선택하세요", "18:04:12", "18:07"]);
+  assert.equal(await time.inputValue(), "");
+  assert.equal(await panel.getByRole("button", { name: "영상 조회" }).isDisabled(), true);
+  await time.selectOption("18:07");
+  await panel.getByRole("button", { name: "영상 조회" }).click();
+  await panel.getByText("18:07 전후로 저장된 작업대 영상이 없습니다.").waitFor();
+  assert.equal(await widget.locator("#footage-view").isVisible(), false);
+  assert.deepEqual(await widget.locator(".note-id").allTextContents(), ["E01"]);
+
+  await time.selectOption("18:04:12");
+  await panel.getByRole("button", { name: "영상 조회" }).click();
+  await widget.locator("#footage-view").waitFor();
+  await panel.locator("figcaption").getByText(/18:04:12 · .*가림판에 가려 보이지 않습니다/).waitFor({ timeout: 5_000 });
+  assert.equal(await widget.locator("#footage-stage").getAttribute("data-pose"), "lift");
+  assert.equal(await widget.locator("#footage-rec").textContent(), "REC 18:04:12");
+  await panel.getByRole("button", { name: "18:04:11" }).click();
+  assert.equal(await widget.locator("#footage-stage").getAttribute("data-pose"), "reach");
+  assert.equal(await time.inputValue(), "18:04:12");
+  await panel.getByRole("button", { name: "영상 조회" }).click();
+  assert.deepEqual(await widget.locator(".note-id").allTextContents(), ["E01", "E03"]);
+  assert.equal(await widget.getByRole("button", { name: /작업대 영상/ }).filter({ hasText: "영상 확보" }).count(), 1);
+
+  const verdict = widget.locator("#verdict");
+  await widget.getByRole("radio", { name: "민재 (설치 담당)" }).check();
+  await widget.locator("#removed-at").fill("18:04:12");
+  await widget.getByRole("checkbox", { name: "E03 작업대 영상" }).check();
+  await widget.getByRole("button", { name: "결론 제출" }).click();
+  await verdict.getByText("인장이 받침대에서 제거된 시점을 뒷받침할 근거가 부족합니다.").waitFor();
+  await widget.getByRole("checkbox", { name: "E01 받침대 기록" }).check();
+  await widget.getByRole("button", { name: "결론 제출" }).click();
+  await widget.getByText(ending, { exact: true }).waitFor();
+  await verdict.getByText("작업대 영상: 감지가 끊긴 순간 민재가 인장 위치로 손을 뻗어 들어 올립니다.").waitFor();
+  assert.equal(await verdict.getByText(/출입 기록/).count(), 0);
+  assert.deepEqual((await session.view()).notebook.map(({ id }) => id), ["E01", "E03"]);
   assert.deepEqual(errors, []);
 });

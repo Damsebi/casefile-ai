@@ -40,6 +40,7 @@ export async function createHarness(t) {
       sessionId, widgetKey, result,
       view: async () => (await call("casefile_view")).structuredContent,
       inspect: (targetId = "access-terminal") => call("casefile_inspect", { targetId }),
+      review: (time) => call("casefile_review_footage", { time }),
       submit: (evidenceIds, suspectId = "minjae", removedAt = "18:04:12") =>
         call("casefile_submit_conclusion", { suspectId, removedAt, evidenceIds }),
       select: (evidenceId = "E02") => call("casefile_select_evidence", { evidenceId }),

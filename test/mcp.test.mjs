@@ -24,7 +24,7 @@ test("MCP advertises official UI, private UI actions, and only released data", a
   assert.equal(ask._meta.ui.resourceUri, start._meta.ui.resourceUri);
   assert.equal(ask.inputSchema.properties.question.type, "string");
   assert.ok(!ask.inputSchema.required.includes("question"));
-  for (const name of ["casefile_view", "casefile_inspect", "casefile_select_evidence", "casefile_submit_conclusion"]) {
+  for (const name of ["casefile_view", "casefile_inspect", "casefile_select_evidence", "casefile_submit_conclusion", "casefile_review_footage"]) {
     assert.deepEqual(tools.find((tool) => tool.name === name)._meta.ui.visibility, ["app"]);
   }
   const { resources } = await model.listResources();
@@ -34,7 +34,7 @@ test("MCP advertises official UI, private UI actions, and only released data", a
   assert.equal(resource.mimeType, "text/html;profile=mcp-app");
   assert.deepEqual(resource._meta["openai/ui"].availableDisplayModes, ["inline", "pip"]);
   assert.match(resource.text, /<script type="module">/);
-  const unreleased = /\bE0[1-7]\b|C01_ENTERED|촬영하려고|18:04:12|태그 감지 해제|단독으로/g;
+  const unreleased = /\bE0[1-7]\b|C01_ENTERED|촬영하려고|18:04:12|태그 감지 해제|단독으로|손을 뻗|가림판에 가려/g;
   assert.equal(resource.text.match(unreleased), null);
   const { result } = await open();
   assert.deepEqual(Object.keys(result.structuredContent), ["sessionId"]);
@@ -348,4 +348,54 @@ test("thin evidence gets the same verdict for either suspect, and a denial alone
   const { verdict } = (await denied.submit(["E04"])).structuredContent;
   assert.deepEqual(verdict.messages, ["인장이 받침대에서 제거된 시점을 뒷받침할 근거가 부족합니다."]);
   assert.deepEqual(verdict, (await denied.submit(["E04"], "yunseo")).structuredContent.verdict);
+});
+
+test("footage opens only for a time from the held pedestal record, and E01 + E03 solves", async (t) => {
+  const session = await (await createHarness(t)).open();
+  const hidden = /손을 뻗|가림판|18:04:1[0-4]/;
+  const early = await session.review("18:04:12");
+  assert.equal(early.isError, true);
+  assert.equal(early.content[0].text, "조회할 시각이 없습니다. 받침대를 조사해 기록된 시각을 확인하세요.");
+  const blank = await session.view();
+  assert.deepEqual(blank.footageTimes, []);
+  assert.equal(blank.footage, null);
+  assert.equal((await session.submit(["E01", "E03"])).isError, true);
+
+  await session.inspect("pedestal");
+  const held = await session.view();
+  assert.deepEqual(held.footageTimes, ["18:04:12", "18:07"]);
+  assert.equal(JSON.stringify(held.footage).match(hidden), null);
+  assert.match((await session.review("18:05:00")).content[0].text, /확보한 기록에 나온 시각만/);
+  assert.match((await session.review("18:07")).content[0].text, /18:07 전후로 저장된 작업대 영상이 없습니다/);
+  assert.equal((await session.submit(["E01", "E03"])).isError, true);
+  const unchanged = await session.view();
+  assert.deepEqual(ids(unchanged), ["E01"]);
+  assert.equal(unchanged.footage, null);
+  assert.equal(unchanged.revision, held.revision);
+
+  const reviewed = (await session.review("18:04:12")).structuredContent;
+  assert.deepEqual(ids(reviewed), ["E01", "E03"]);
+  const e03 = reviewed.notebook[1];
+  assert.deepEqual([e03.kind, e03.source], ["observation", "작업대 영상"]);
+  assert.match(e03.text, /18:04:12 민재가 받침대의 인장 위치로 손을 뻗어 들어 올림\n받침대 앞 가림판에 가려 손에 쥔 물체는 보이지 않음/);
+  assert.deepEqual(reviewed.footage.frames.map(({ time, pose }) => [time, pose]),
+    [["18:04:10", "approach"], ["18:04:11", "reach"], ["18:04:12", "lift"]]);
+  assert.match(reviewed.footage.frames[2].caption, /가림판에 가려 보이지 않습니다/);
+  const again = (await session.review("18:04:12")).structuredContent;
+  assert.deepEqual(ids(again), ["E01", "E03"]);
+  assert.equal(again.revision, reviewed.revision);
+
+  const thin = (await session.submit(["E03"])).structuredContent.verdict;
+  assert.deepEqual(thin.checks, { claim: null, sufficient: false, relevant: true });
+  assert.deepEqual(thin.messages, ["인장이 받침대에서 제거된 시점을 뒷받침할 근거가 부족합니다."]);
+  assert.deepEqual(thin, (await session.submit(["E03"], "yunseo")).structuredContent.verdict);
+
+  const solved = (await session.submit(["E01", "E03"])).structuredContent;
+  assert.equal(solved.verdict.solved, true);
+  assert.equal(solved.verdict.ending, ending);
+  assert.deepEqual(solved.verdict.messages, [
+    "결론과 근거가 기록과 일치합니다. 사건이 해결됐습니다.",
+    "작업대 영상: 감지가 끊긴 순간 민재가 인장 위치로 손을 뻗어 들어 올립니다.",
+  ]);
+  assert.deepEqual(ids(solved), ["E01", "E03"]);
 });

@@ -18,7 +18,7 @@ const named = { id: gameId, name: z.string() };
 const snapshotSchema = z.object({
   scene: z.object({
     title: z.string(), briefing: z.string(), premises: z.array(z.string()),
-    location: z.object(named), terminal: z.object(named), pedestal: z.object(named),
+    location: z.object(named), terminal: z.object(named), pedestal: z.object(named), videoPanel: z.object(named),
     npc: z.object({ ...named, role: z.string() }), suspects: z.array(z.object({ ...named, role: z.string() })),
     conclusionQuestion: z.string(),
   }),
@@ -29,6 +29,11 @@ const snapshotSchema = z.object({
   })),
   selectedEvidenceId: gameId.nullable(),
   guidance: z.string().nullable(),
+  footageTimes: z.array(z.string()),
+  footage: z.object({
+    time: z.string(),
+    frames: z.array(z.object({ time: z.string(), pose: z.enum(["approach", "reach", "lift"]), caption: z.string() })),
+  }).nullable(),
   verdict: z.object({
     solved: z.boolean(),
     checks: z.object({ claim: z.boolean().nullable(), sufficient: z.boolean(), relevant: z.boolean() }),
@@ -130,6 +135,9 @@ export function createMcpServer(sessions, widgetHtml) {
   registerWidgetTool("casefile_view", "수사 노트 읽기", {}, true, (game) => game.view());
   registerWidgetTool("casefile_inspect", "전시실 조사 지점 조사", { targetId: gameId }, false,
     (game, { targetId }) => game.inspect(targetId));
+  registerWidgetTool("casefile_review_footage", "작업대 영상 조회", {
+    time: z.string().regex(/^(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d)?$/),
+  }, false, (game, { time }) => game.reviewFootage(time));
   registerWidgetTool("casefile_submit_conclusion", "사건 결론 제출", {
     suspectId: gameId,
     removedAt: z.string().regex(/^(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d)?$/),

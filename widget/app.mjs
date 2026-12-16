@@ -4,6 +4,13 @@ const app = new App({ name: "전시실 조사", version: "0.1.0" }, { availableD
 const byId = (id) => document.getElementById(id);
 const terminal = byId("terminal");
 const pedestal = byId("pedestal");
+const videoPanel = byId("video-panel");
+const footagePanel = byId("footage-panel");
+const footageTime = byId("footage-time");
+const footageSearch = byId("footage-search");
+const footagePlay = byId("footage-play");
+let frameIndex = 0;
+let playTimer;
 const evidenceOptions = byId("evidence-options");
 const form = byId("conclusion-form");
 const removedAt = byId("removed-at");
@@ -43,8 +50,14 @@ function observations() {
   return snapshot?.notebook.filter((entry) => entry.kind === "observation") ?? [];
 }
 
+function found(spot) {
+  return observations().some((entry) => entry.source === spot.name);
+}
+
 function setControls() {
   terminal.disabled = pedestal.disabled = !snapshot || acting;
+  videoPanel.disabled = !snapshot;
+  footageSearch.disabled = acting || !footageTime.value;
   for (const button of evidenceOptions.querySelectorAll("button")) button.disabled = acting;
   submit.disabled = !snapshot || acting || basis.size === 0 || Boolean(snapshot.verdict?.solved);
 }
@@ -55,6 +68,43 @@ function choice(type, name, value, label, checked) {
   Object.assign(input, { type, name, value, checked });
   item.append(input, ` ${label}`);
   return item;
+}
+
+function showFrame(index) {
+  const frames = snapshot?.footage?.frames ?? [];
+  if (!frames.length) return;
+  frameIndex = Math.min(index, frames.length - 1);
+  const frame = frames[frameIndex];
+  byId("footage-stage").dataset.pose = frame.pose;
+  byId("footage-rec").textContent = `REC ${frame.time}`;
+  byId("footage-caption").textContent = `${frame.time} · ${frame.caption}`;
+  for (const [i, button] of [...byId("footage-frames").children].entries()) button.setAttribute("aria-pressed", String(i === frameIndex));
+}
+
+function play() {
+  clearTimeout(playTimer);
+  const step = (index) => {
+    showFrame(index);
+    if (index + 1 < (snapshot?.footage?.frames.length ?? 0)) playTimer = setTimeout(step, 1_200, index + 1);
+  };
+  step(0);
+}
+
+function renderFootage({ footageTimes, footage }) {
+  byId("footage-hint").hidden = footageTimes.length > 0;
+  byId("footage-query").hidden = footageTimes.length === 0;
+  const chosen = footageTime.value;
+  // No time is preselected: the player reads the record and picks one.
+  const placeholder = Object.assign(document.createElement("option"), { value: "", textContent: "시각을 선택하세요", disabled: true });
+  footageTime.replaceChildren(placeholder, ...footageTimes.map((time) => Object.assign(document.createElement("option"), { value: time, textContent: time })));
+  footageTime.value = footageTimes.includes(chosen) ? chosen : "";
+  byId("footage-view").hidden = !footage;
+  byId("footage-frames").replaceChildren(...(footage?.frames ?? []).map((frame, i) => {
+    const button = Object.assign(document.createElement("button"), { type: "button", textContent: frame.time });
+    button.dataset.index = i;
+    return button;
+  }));
+  showFrame(frameIndex);
 }
 
 function renderConclusion({ scene, notebook, verdict }) {
@@ -103,9 +153,11 @@ function render(next) {
   }));
 
   const records = observations();
-  const found = (spot) => records.some((entry) => entry.source === spot.name);
   byId("terminal-state").textContent = found(scene.terminal) ? "기록 확보" : "조사하기";
   byId("pedestal-state").textContent = found(scene.pedestal) ? "기록 확보" : "조사하기";
+  byId("video-panel-name").textContent = scene.videoPanel.name;
+  byId("video-panel-state").textContent = found(scene.videoPanel) ? "영상 확보" : footagePanel.hidden ? "패널 열기" : "패널 닫기";
+  renderFootage(next);
   evidenceOptions.replaceChildren(...records.map((entry) => {
     const button = document.createElement("button");
     const selected = selectedEvidenceId === entry.id;
@@ -167,6 +219,27 @@ terminal.addEventListener("click", () => act("casefile_inspect", { targetId: sna
   () => "출입 기록을 확보했습니다. 채팅에서 민재에게 질문할 수 있습니다."));
 pedestal.addEventListener("click", () => act("casefile_inspect", { targetId: snapshot.scene.pedestal.id },
   () => "받침대 기록을 확보했습니다. 수사 노트를 근거로 결론을 제출할 수 있습니다."));
+videoPanel.addEventListener("click", () => {
+  footagePanel.hidden = !footagePanel.hidden;
+  videoPanel.setAttribute("aria-expanded", String(!footagePanel.hidden));
+  if (!found(snapshot.scene.videoPanel)) byId("video-panel-state").textContent = footagePanel.hidden ? "패널 열기" : "패널 닫기";
+  if (!footagePanel.hidden) footagePanel.scrollIntoView({ block: "nearest" });
+});
+footageTime.addEventListener("change", setControls);
+footageSearch.addEventListener("click", async () => {
+  const hadFootage = Boolean(snapshot.footage);
+  await act("casefile_review_footage", { time: footageTime.value },
+    () => "작업대 영상을 조회했습니다. 영상 기록이 수사 노트에 있습니다.");
+  byId("footage-status").textContent = status.textContent;
+  if (!hadFootage && snapshot.footage) play();
+});
+footagePlay.addEventListener("click", play);
+byId("footage-frames").addEventListener("click", (event) => {
+  const index = event.target.closest("button")?.dataset.index;
+  if (index === undefined) return;
+  clearTimeout(playTimer);
+  showFrame(Number(index));
+});
 evidenceOptions.addEventListener("click", (event) => {
   const id = event.target.closest("button")?.dataset.id;
   if (!id) return;
@@ -212,6 +285,8 @@ app.ontoolresult = ({ structuredContent, _meta }) => {
     snapshot = undefined;
     basis.clear();
     form.reset();
+    clearTimeout(playTimer);
+    frameIndex = 0;
   }
   access = { sessionId: structuredContent.sessionId, widgetKey: _meta.widgetKey };
   document.documentElement.classList.toggle("dialogue-view", Boolean(structuredContent.reply));
@@ -220,6 +295,7 @@ app.ontoolresult = ({ structuredContent, _meta }) => {
 };
 app.onteardown = async () => {
   clearInterval(activeInterval);
+  clearTimeout(playTimer);
   viewport.disconnect();
   return {};
 };
