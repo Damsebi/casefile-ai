@@ -6,7 +6,7 @@ import { createServer } from "node:net";
 import { resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { parseEnv } from "node:util";
-import { listenMcp } from "../src/server.mjs";
+import { startPythonServer } from "./python-server.mjs";
 
 const stopping = new AbortController();
 let server;
@@ -16,8 +16,7 @@ function stop() {
   if (stopping.signal.aborted) return;
   stopping.abort();
   tunnel?.kill();
-  server?.close();
-  server?.closeAllConnections();
+  server?.kill();
 }
 
 function fail(message) {
@@ -74,11 +73,13 @@ try {
   const defaultClient = process.platform === "win32" && existsSync(installedClient) ? installedClient : "tunnel-client";
   const executable = settings.CASEFILE_TUNNEL_CLIENT || defaultClient;
   const healthPort = await reserveHealthPort(Number(settings.CASEFILE_TUNNEL_HEALTH_PORT || 8080));
-  server = await listenMcp(Number(settings.CASEFILE_PORT || 8787));
+  const python = startPythonServer(Number(settings.CASEFILE_PORT || 8787), { settings, stdio: "inherit" });
+  server = python.child;
+  const serverUrl = await python.ready;
+  server.once("exit", (code) => fail(`Python MCP 서버가 종료됐습니다 (${code}). 위 로그를 확인하세요.`));
   if (stopping.signal.aborted) {
-    server.close();
+    server.kill();
   } else {
-    const serverUrl = `http://127.0.0.1:${server.address().port}/mcp`;
     tunnel = spawn(executable, [
       "run",
       "--control-plane.tunnel-id", tunnelId,

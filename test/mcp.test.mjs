@@ -543,3 +543,22 @@ test("a lie confrontation that presents the log is judged as an entry challenge 
   assertReply(await unclear.ask({ ...challenge, intent: "confront_lie", question }), "E05", admission, pedestalNext);
   assert.deepEqual(ids(await unclear.view()), ["E02", "E04", "E05"]);
 });
+
+test("input validation matches the JavaScript baseline: ASCII times, trimmed questions, empty resource templates", async (t) => {
+  const { model, open } = await createHarness(t);
+  const game = await open();
+  await game.inspect();
+  await game.select();
+  const fullWidth = await game.ask({ intent: "challenge_entry", claimId: "C01_ENTERED", claimedEntryTime: "18:0３" });
+  assert.equal(fullWidth.isError, true);
+  let view = await game.view();
+  assert.equal(view.selectedEvidenceId, "E02");
+  assert.deepEqual(view.notebook.map(({ id }) => id), ["E02"]);
+  assert.equal((await game.review("18:0４")).isError, true);
+
+  const padded = await game.ask({ question: `${" ".repeat(1000)}그 시간에 전시실에 들어갔어요?` });
+  assert.equal(padded.isError, undefined);
+  assert.equal((await game.ask({ question: "   " })).isError, true);
+
+  assert.deepEqual((await model.listResourceTemplates()).resourceTemplates, []);
+});

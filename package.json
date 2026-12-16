@@ -8,7 +8,7 @@
     "build": "node scripts/build-widget.mjs",
     "prestart": "npm run build",
     "start": "node scripts/start.mjs",
-    "start:local": "npm run build && node src/server.mjs",
+    "start:local": "npm run build && node scripts/start-local.mjs",
     "test": "npm run build && node --test test/mcp.test.mjs test/start.test.mjs",
     "test:widget": "npm run build && node --test test/widget.test.mjs"
   },

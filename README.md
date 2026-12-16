@@ -4,14 +4,21 @@
 
 ## 로컬 실행
 
-Node.js 22 이상에서 실행합니다. 터널 설정은 [시작하기](시작하기.md)의 안내에 따라 `.env.local`에 한 번 입력합니다. Windows PowerShell에서는 `npm.cmd`를 사용합니다.
+게임 로직과 MCP 서버는 Python 3.13, 위젯 빌드·시작 스크립트·테스트는 Node.js 22 이상에서 실행합니다. 터널 설정은 [시작하기](시작하기.md)의 안내에 따라 `.env.local`에 한 번 입력합니다. Windows PowerShell에서는 `npm.cmd`를 사용합니다.
+
+처음 한 번 의존성을 설치합니다. Python 패키지는 프로젝트의 `.venv`에 설치합니다.
 
 ```powershell
 npm.cmd ci
+python -m venv .venv
+.venv\Scripts\python.exe -m pip install -r requirements.txt
+```
+
+```powershell
 npm.cmd start
 ```
 
-`npm.cmd ci`는 의존성을 처음 설치할 때 실행합니다. 이후 `npm.cmd start`가 위젯을 빌드하고 MCP 서버와 터널을 함께 켭니다. `casefile-ai tunnel ready`가 나오면 웹 ChatGPT를 열 수 있습니다. 서버 주소는 `http://127.0.0.1:8787/mcp`입니다. 터널 설정 없이 로컬에서만 실행할 때는 `npm.cmd run start:local`을 사용합니다. 세션은 단일 프로세스 메모리에 저장됩니다.
+`npm.cmd start`가 위젯을 빌드하고 Python MCP 서버와 터널을 함께 켜며, `Ctrl+C`로 둘 다 종료됩니다. 시작 스크립트는 `.venv`의 Python을 쓰고, 없으면 PATH의 `python`을 씁니다. 다른 Python을 쓰려면 `.env.local`에 `CASEFILE_PYTHON`으로 실행 파일 경로를 지정합니다. `casefile-ai tunnel ready`가 나오면 웹 ChatGPT를 열 수 있습니다. 서버 주소는 `http://127.0.0.1:8787/mcp`입니다. 터널 설정 없이 로컬에서만 실행할 때는 `npm.cmd run start:local`을 사용합니다. 세션은 단일 프로세스 메모리에 저장됩니다.
 
 ## ChatGPT에 연결
 
@@ -38,8 +45,9 @@ npm.cmd start
 ## 게임 규칙과 연결 구조
 
 - `src/game/case-01.json`에 첨부 사건 명세 v0.1의 이번 구간에 필요한 현장 정보, 세 자료, 공개 조건을 담았습니다. 첫 화면에는 현장 소개만 보냅니다. 진술은 조건이 충족되어 공개된 시점부터 각 세션의 응답과 노트에 포함됩니다.
-- `src/game/investigation.mjs`의 `Investigation`이 세션별 조사, 증거 선택, 질문 판정과 노트를 관리합니다. `ai-trpg`의 `ask_npc_runtime.py`에서 구조화된 제안을 서버가 검증하고 공개한 원문을 ID로 기록하는 방식을 가져왔습니다. 원본 Python 구현은 캠페인·단서 선택 모델을 요구하므로 이 구간의 증거 제시와 상태 전이에 맞춰 규칙을 작게 구현했습니다.
-- `src/mcp.mjs`는 위젯과 ChatGPT 도구를 같은 게임 세션에 연결합니다. 위젯만 받는 키로 화면 동작을 보호합니다. 질문 도구는 질문 원문과 대상·의도·주장 후보를 받고, 서버에 저장된 증거 선택을 다음 질문에서 한 번 사용합니다. 각 질문 결과에는 같은 세션의 현재 노트가 들어 있어 최신 메시지에 위젯을 띄울 수 있습니다. 이미 표시 중인 위젯도 약 2.5초 간격으로 상태를 읽어 같은 결과를 반영합니다.
+- `src/casefile/investigation.py`의 `Investigation`이 세션별 조사, 증거 선택, 질문 판정과 노트를 관리합니다. `ai-trpg`의 `ask_npc_runtime.py`에서 구조화된 제안을 서버가 검증하고 공개한 원문을 ID로 기록하는 방식을 가져왔습니다. 원본 Python 구현은 캠페인·단서 선택 모델을 요구하므로 이 구간의 증거 제시와 상태 전이에 맞춰 규칙을 작게 구현했습니다.
+- `src/casefile/server.py`는 공식 MCP Python SDK의 Streamable HTTP(JSON 응답, 무상태)로 `/mcp`를 제공하고, 위젯과 ChatGPT 도구를 같은 게임 세션에 연결합니다. 도구 입력은 공개한 JSON Schema로 검증하고, `/mcp`는 POST만 받으며 ChatGPT 출처 외의 Origin과 로컬이 아닌 Host는 거부합니다. 위젯만 받는 키로 화면 동작을 보호합니다. 질문 도구는 질문 원문과 대상·의도·주장 후보를 받고, 서버에 저장된 증거 선택을 다음 질문에서 한 번 사용합니다. 각 질문 결과에는 같은 세션의 현재 노트가 들어 있어 최신 메시지에 위젯을 띄울 수 있습니다. 이미 표시 중인 위젯도 약 2.5초 간격으로 상태를 읽어 같은 결과를 반영합니다.
+- JavaScript는 위젯(`widget/`)과 위젯 빌드, 시작 스크립트(`scripts/start.mjs`, `scripts/start-local.mjs`가 `scripts/python-server.mjs`로 Python 서버를 실행), 테스트를 담당합니다. 전환 전 JavaScript 서버는 `codex/javascript-backend` 브랜치에 있습니다.
 - Unity는 같은 서버에 MCP의 Streamable HTTP로 연결해 `casefile_open`의 세션 ID와 위젯용 키를 받은 뒤 조사·증거 선택·질문·노트 조회 도구를 호출할 수 있습니다. 서버 내부의 `Investigation`은 MCP와 화면에 의존하지 않으므로 다른 전송 방식이 필요해도 같은 규칙을 사용할 수 있습니다.
 
 ## 검증 명령
@@ -49,7 +57,7 @@ npm.cmd test
 npm.cmd run test:widget
 ```
 
-`npm.cmd test`는 로컬 HTTP MCP에서 세션, 증거 제시 조건, 노트 중복 방지와 시작 명령을 확인합니다. 시작 명령은 테스트용 터널을 사용합니다. `npm.cmd run test:widget`은 설치된 Chrome의 샌드박스 iframe에서 공식 `App`과 `AppBridge`를 연결해 클릭, 증거 선택, 채팅 도구 결과에 따른 노트 갱신을 검증합니다. 다른 Chromium 계열 브라우저를 쓰려면 `CASEFILE_BROWSER`에 실행 파일의 절대 경로를 설정합니다. 테스트에서는 채팅 모델의 해석 결과에 해당하는 구조화된 입력을 직접 전달합니다.
+두 명령 모두 테스트마다 실제 Python MCP 서버를 빈 포트로 띄우고 HTTP로 연결합니다. `npm.cmd test`는 로컬 HTTP MCP에서 세션, 증거 제시 조건, 노트 중복 방지와 시작 명령을 확인합니다. 시작 명령은 테스트용 터널을 사용합니다. `npm.cmd run test:widget`은 설치된 Chrome의 샌드박스 iframe에서 공식 `App`과 `AppBridge`를 연결해 클릭, 증거 선택, 채팅 도구 결과에 따른 노트 갱신을 검증합니다. 다른 Chromium 계열 브라우저를 쓰려면 `CASEFILE_BROWSER`에 실행 파일의 절대 경로를 설정합니다. 테스트에서는 채팅 모델의 해석 결과에 해당하는 구조화된 입력을 직접 전달합니다.
 
 연결된 ChatGPT에서는 실제 위젯 로딩과 화면 동작, 자유 질문의 도구 선택·의도 해석, 서버 원문 인용, 같은 위젯의 노트 갱신을 위 재현 경로로 확인해야 합니다.
 
