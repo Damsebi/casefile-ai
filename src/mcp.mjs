@@ -18,7 +18,9 @@ const named = { id: gameId, name: z.string() };
 const snapshotSchema = z.object({
   scene: z.object({
     title: z.string(), briefing: z.string(),
-    location: z.object(named), terminal: z.object(named), npc: z.object({ ...named, role: z.string() }),
+    location: z.object(named), terminal: z.object(named), pedestal: z.object(named),
+    npc: z.object({ ...named, role: z.string() }), suspects: z.array(z.object({ ...named, role: z.string() })),
+    conclusionQuestion: z.string(),
   }),
   revision: z.number().int().nonnegative(),
   notebook: z.array(z.object({
@@ -26,6 +28,13 @@ const snapshotSchema = z.object({
     source: z.string(), text: z.string(), acquiredBy: z.string(),
   })),
   selectedEvidenceId: gameId.nullable(),
+  guidance: z.string().nullable(),
+  verdict: z.object({
+    solved: z.boolean(),
+    checks: z.object({ claim: z.boolean(), sufficient: z.boolean(), relevant: z.boolean() }),
+    messages: z.array(z.string()),
+    ending: z.string().optional(),
+  }).nullable(),
 });
 const replySchema = z.object({
   speaker: z.string(), text: z.string(), statementId: gameId.nullable(),
@@ -119,8 +128,13 @@ export function createMcpServer(sessions, widgetHtml) {
   }
 
   registerWidgetTool("casefile_view", "수사 노트 읽기", {}, true, (game) => game.view());
-  registerWidgetTool("casefile_inspect", "출입 단말 조사", { targetId: gameId }, false,
+  registerWidgetTool("casefile_inspect", "전시실 조사 지점 조사", { targetId: gameId }, false,
     (game, { targetId }) => game.inspect(targetId));
+  registerWidgetTool("casefile_submit_conclusion", "사건 결론 제출", {
+    suspectId: gameId,
+    removedAt: z.string().regex(/^(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d)?$/),
+    evidenceIds: z.array(gameId).min(1).max(20),
+  }, false, (game, args) => game.submitConclusion(args));
   registerWidgetTool("casefile_select_evidence", "다음 질문에 제시할 증거 선택", { evidenceId: gameId.nullable() }, false,
     (game, { evidenceId }) => game.selectEvidence(evidenceId));
 

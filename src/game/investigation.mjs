@@ -1,6 +1,6 @@
 import case01 from "./case-01.json" with { type: "json" };
 
-const { scene, records, dialogue, rules } = case01;
+const { scene, records, dialogue, rules, solution, guidance } = case01;
 
 export class GameError extends Error {}
 
@@ -10,6 +10,7 @@ export class Investigation {
   #selectedEvidenceId = null;
   #admittedEntry = false;
   #discussingSeal = false;
+  #verdict = null;
   #revision = 0;
 
   view() {
@@ -18,12 +19,49 @@ export class Investigation {
       revision: this.#revision,
       notebook: [...this.#notebook.values()].map((record) => ({ ...record })),
       selectedEvidenceId: this.#selectedEvidenceId,
+      guidance: this.#nextStep() ?? null,
+      verdict: structuredClone(this.#verdict),
     };
   }
 
   inspect(targetId) {
-    if (targetId !== scene.terminal.id) throw new GameError("이곳은 조사할 수 없습니다.");
-    this.#reveal(rules.inspectRecordId);
+    const recordId = Object.hasOwn(rules.inspect, targetId) ? rules.inspect[targetId] : undefined;
+    if (!recordId) throw new GameError("이곳은 조사할 수 없습니다.");
+    this.#reveal(recordId);
+    return this.view();
+  }
+
+  // Judged only from this session's notebook; the ending is released only in a solved verdict.
+  submitConclusion({ suspectId, removedAt, evidenceIds }) {
+    if (this.#verdict?.solved) throw new GameError("이미 해결된 사건입니다.");
+    if (!scene.suspects.some(({ id }) => id === suspectId)) throw new GameError("용의자를 선택해 주세요.");
+    const ids = new Set(evidenceIds);
+    if (ids.size === 0) throw new GameError("수사 노트에서 근거 자료를 하나 이상 선택해 주세요.");
+    if ([...ids].some((id) => !this.#notebook.has(id))) throw new GameError("수사 노트에 확보한 자료만 근거로 제출할 수 있습니다.");
+
+    const goal = rules.conclusion;
+    const time = removedAt.length === 5 ? `${removedAt}:00` : removedAt;
+    const checks = {
+      claim: suspectId === goal.suspectId && time === goal.removedAt,
+      sufficient: ids.has(goal.timeRecordId) && goal.identifyingIds.some((id) => ids.has(id)),
+      relevant: [...ids].every((id) => goal.relevantIds.includes(id)),
+    };
+    const solved = checks.claim && checks.sufficient && checks.relevant;
+    const messages = [];
+    if (!checks.claim) messages.push("용의자나 인장을 들어낸 시각이 확보한 기록과 맞지 않습니다. 기록의 시각과 그때 전시실에 있던 사람을 다시 대조해 보세요.");
+    if (!ids.has(goal.timeRecordId)) {
+      const entryKnown = goal.entryIds.some((id) => ids.has(id));
+      messages.push(`${entryKnown ? "입실 사실은 알 수 있지만, " : ""}인장이 받침대에서 제거된 시점을 뒷받침할 근거가 부족합니다.`);
+    } else if (!checks.sufficient) {
+      messages.push("인장이 사라진 시각은 확인했지만, 그 시각에 인장을 들어낸 사람을 특정할 근거가 부족합니다.");
+    }
+    if (!checks.relevant) messages.push("사건 시간대나 인장과 무관한 자료가 포함됐습니다.");
+    if (solved) {
+      messages.push("결론과 근거가 기록과 일치합니다. 사건이 해결됐습니다.");
+      messages.push(...[...ids].filter((id) => solution.basisNotes[id]).map((id) => solution.basisNotes[id]));
+    }
+    this.#verdict = { solved, checks, messages, ...(solved && { ending: solution.ending }) };
+    this.#revision += 1;
     return this.view();
   }
 
@@ -102,7 +140,12 @@ export class Investigation {
 
     const statement = this.#reveal(this.#admittedEntry ? challenge.statementId : rules.initialStatementId);
     const text = intent === "ask_seal_during_visit" ? `${statement.text}. ${dialogue.sealDuringVisit.beforeAdmission}` : statement.text;
-    return { speaker: statement.source, text, statementId: statement.id, feedback };
+    return { speaker: statement.source, text, statementId: statement.id, feedback: feedback ?? this.#nextStep() };
+  }
+
+  #nextStep() {
+    const { nextAfterStatementId, timeRecordId } = rules.conclusion;
+    if (this.#notebook.has(nextAfterStatementId) && !this.#notebook.has(timeRecordId)) return guidance.pedestalNext;
   }
 
   #setSelection(evidenceId) {
