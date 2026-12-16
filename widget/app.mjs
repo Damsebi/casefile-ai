@@ -138,7 +138,6 @@ function render(next) {
   byId("premises").replaceChildren(...scene.premises.map((text) => Object.assign(document.createElement("li"), { textContent: text })));
   byId("location").textContent = scene.location.name;
   byId("terminal-name").textContent = scene.terminal.name;
-  byId("pedestal-name").textContent = scene.pedestal.name;
   byId("npc-name").textContent = scene.npc.name;
   byId("npc-role").textContent = scene.npc.role;
   byId("note-count").textContent = notebook.length;
@@ -218,7 +217,7 @@ async function refresh() {
 terminal.addEventListener("click", () => act("casefile_inspect", { targetId: snapshot.scene.terminal.id },
   () => "출입 기록을 확보했습니다. 채팅에서 민재에게 질문할 수 있습니다."));
 pedestal.addEventListener("click", () => act("casefile_inspect", { targetId: snapshot.scene.pedestal.id },
-  () => "받침대 기록을 확보했습니다. 수사 노트를 근거로 결론을 제출할 수 있습니다."));
+  () => "받침대 센서에서 인장 감지 기록을 확인했습니다."));
 videoPanel.addEventListener("click", () => {
   footagePanel.hidden = !footagePanel.hidden;
   videoPanel.setAttribute("aria-expanded", String(!footagePanel.hidden));

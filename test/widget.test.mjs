@@ -172,8 +172,13 @@ test("footage path: pedestal time, sandboxed clip and E01 + E03 conclusion", { t
   assert.equal(await widget.locator("#footage-query").isVisible(), false);
   assert.equal(await widget.locator("#footage-view").isVisible(), false);
 
-  await widget.getByRole("button", { name: /받침대/ }).click();
+  const sensor = widget.getByRole("button", { name: /^받침대 센서 확인/ });
+  assert.equal(await sensor.locator("#pedestal-state").textContent(), "조사하기");
+  await sensor.click();
   await widget.getByText("E01", { exact: true }).waitFor();
+  assert.equal(await widget.locator("#status").textContent(), "받침대 센서에서 인장 감지 기록을 확인했습니다.");
+  assert.equal(await sensor.locator("#pedestal-state").textContent(), "기록 확보");
+  assert.deepEqual(await widget.locator(".note-title").allTextContents(), ["받침대 기록"]);
   const time = panel.getByLabel("기록에서 조회할 시각");
   assert.deepEqual(await time.locator("option").allTextContents(), ["시각을 선택하세요", "18:04:12", "18:07"]);
   assert.equal(await time.inputValue(), "");
