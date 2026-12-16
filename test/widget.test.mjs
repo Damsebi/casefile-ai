@@ -68,6 +68,7 @@ test("pinned and inline follow-up widgets render the same chat session", { timeo
 
   const widget = page.frameLocator("iframe");
   await widget.getByRole("heading", { name: "닫힌 전시실의 인장" }).waitFor();
+  await widget.getByText(/감지 해제 기록은 실내에서 인장을 들어 받침대에서 뗄 때만 남습니다/).waitFor();
   await widget.getByRole("button", { name: "조사창 고정" }).click();
   await widget.getByRole("button", { name: "고정 해제" }).waitFor();
   assert.equal(await widget.locator("html").getAttribute("data-display-mode"), "pip");

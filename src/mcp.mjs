@@ -17,7 +17,7 @@ const widgetAccess = { sessionId: uuid, widgetKey: uuid };
 const named = { id: gameId, name: z.string() };
 const snapshotSchema = z.object({
   scene: z.object({
-    title: z.string(), briefing: z.string(),
+    title: z.string(), briefing: z.string(), premises: z.array(z.string()),
     location: z.object(named), terminal: z.object(named), pedestal: z.object(named),
     npc: z.object({ ...named, role: z.string() }), suspects: z.array(z.object({ ...named, role: z.string() })),
     conclusionQuestion: z.string(),
@@ -31,7 +31,7 @@ const snapshotSchema = z.object({
   guidance: z.string().nullable(),
   verdict: z.object({
     solved: z.boolean(),
-    checks: z.object({ claim: z.boolean(), sufficient: z.boolean(), relevant: z.boolean() }),
+    checks: z.object({ claim: z.boolean().nullable(), sufficient: z.boolean(), relevant: z.boolean() }),
     messages: z.array(z.string()),
     ending: z.string().optional(),
   }).nullable(),

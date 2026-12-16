@@ -85,6 +85,7 @@ function render(next) {
   const { scene, notebook, selectedEvidenceId } = next;
   byId("case-title").textContent = scene.title;
   byId("briefing").textContent = scene.briefing;
+  byId("premises").replaceChildren(...scene.premises.map((text) => Object.assign(document.createElement("li"), { textContent: text })));
   byId("location").textContent = scene.location.name;
   byId("terminal-name").textContent = scene.terminal.name;
   byId("pedestal-name").textContent = scene.pedestal.name;

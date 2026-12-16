@@ -34,11 +34,13 @@ test("MCP advertises official UI, private UI actions, and only released data", a
   assert.equal(resource.mimeType, "text/html;profile=mcp-app");
   assert.deepEqual(resource._meta["openai/ui"].availableDisplayModes, ["inline", "pip"]);
   assert.match(resource.text, /<script type="module">/);
-  const unreleased = /\bE0[1-7]\b|C01_ENTERED|촬영하려고|18:04:12|감지 해제|단독으로/g;
+  const unreleased = /\bE0[1-7]\b|C01_ENTERED|촬영하려고|18:04:12|태그 감지 해제|단독으로/g;
   assert.equal(resource.text.match(unreleased), null);
   const { result } = await open();
   assert.deepEqual(Object.keys(result.structuredContent), ["sessionId"]);
   assert.deepEqual(ids(result._meta.snapshot), []);
+  assert.match(result._meta.snapshot.scene.premises.join("\n"), /감지 해제 기록은 실내에서 인장을 들어 받침대에서 뗄 때만 남습니다/);
+  assert.match(result._meta.snapshot.scene.premises.join("\n"), /외부에서 받침대를 조작할 수 있는 장치는 없습니다/);
   assert.equal(JSON.stringify(result).match(unreleased), null);
 });
 
@@ -300,7 +302,7 @@ test("E05 without E01 points to the pedestal, then the conclusion is judged and 
   assert.equal((await session.view()).verdict, null);
 
   const thin = (await session.submit(["E02", "E05"])).structuredContent.verdict;
-  assert.deepEqual(thin.checks, { claim: true, sufficient: false, relevant: true });
+  assert.deepEqual(thin.checks, { claim: null, sufficient: false, relevant: true });
   assert.deepEqual(thin.messages, ["입실 사실은 알 수 있지만, 인장이 받침대에서 제거된 시점을 뒷받침할 근거가 부족합니다."]);
   assert.equal(thin.ending, undefined);
 
@@ -318,7 +320,7 @@ test("E05 without E01 points to the pedestal, then the conclusion is judged and 
     assert.equal(JSON.stringify(verdict).match(/촬영하려고|민재/), null);
   }
   const timeOnly = (await session.submit(["E01"])).structuredContent.verdict;
-  assert.deepEqual(timeOnly.checks, { claim: true, sufficient: false, relevant: true });
+  assert.deepEqual(timeOnly.checks, { claim: null, sufficient: false, relevant: true });
   assert.match(timeOnly.messages[0], /특정할 근거가 부족/);
   assert.equal((await session.submit(["E01", "E02"], "nobody")).isError, true);
 
@@ -326,4 +328,24 @@ test("E05 without E01 points to the pedestal, then the conclusion is judged and 
   assert.equal(solved.verdict.solved, true);
   assert.equal(solved.verdict.ending, ending);
   assert.deepEqual(ids(solved), ["E02", "E04", "E05", "E01"]);
+});
+
+test("thin evidence gets the same verdict for either suspect, and a denial alone is not proof of entry", async (t) => {
+  const harness = await createHarness(t);
+  const session = await harness.open();
+  await session.inspect("pedestal");
+  const verdicts = [];
+  for (const suspect of ["minjae", "yunseo"]) {
+    const { verdict } = (await session.submit(["E01"], suspect)).structuredContent;
+    verdicts.push(verdict);
+  }
+  assert.deepEqual(verdicts[0], verdicts[1]);
+  assert.deepEqual(verdicts[0].checks, { claim: null, sufficient: false, relevant: true });
+  assert.deepEqual(verdicts[0].messages, ["인장이 사라진 시각은 확인했지만, 그 시각에 인장을 들어낸 사람을 특정할 근거가 부족합니다."]);
+
+  const denied = await harness.open();
+  assertReply(await denied.ask(), "E04", denial);
+  const { verdict } = (await denied.submit(["E04"])).structuredContent;
+  assert.deepEqual(verdict.messages, ["인장이 받침대에서 제거된 시점을 뒷받침할 근거가 부족합니다."]);
+  assert.deepEqual(verdict, (await denied.submit(["E04"], "yunseo")).structuredContent.verdict);
 });

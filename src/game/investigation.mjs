@@ -42,13 +42,15 @@ export class Investigation {
     const goal = rules.conclusion;
     const time = removedAt.length === 5 ? `${removedAt}:00` : removedAt;
     const checks = {
-      claim: suspectId === goal.suspectId && time === goal.removedAt,
+      claim: null,
       sufficient: ids.has(goal.timeRecordId) && goal.identifyingIds.some((id) => ids.has(id)),
       relevant: [...ids].every((id) => goal.relevantIds.includes(id)),
     };
-    const solved = checks.claim && checks.sufficient && checks.relevant;
+    // Judging the claim on thin or irrelevant evidence would let players compare verdicts to find the culprit.
+    if (checks.sufficient && checks.relevant) checks.claim = suspectId === goal.suspectId && time === goal.removedAt;
+    const solved = checks.claim === true;
     const messages = [];
-    if (!checks.claim) messages.push("용의자나 인장을 들어낸 시각이 확보한 기록과 맞지 않습니다. 기록의 시각과 그때 전시실에 있던 사람을 다시 대조해 보세요.");
+    if (checks.claim === false) messages.push("용의자나 인장을 들어낸 시각이 확보한 기록과 맞지 않습니다. 기록의 시각과 그때 전시실에 있던 사람을 다시 대조해 보세요.");
     if (!ids.has(goal.timeRecordId)) {
       const entryKnown = goal.entryIds.some((id) => ids.has(id));
       messages.push(`${entryKnown ? "입실 사실은 알 수 있지만, " : ""}인장이 받침대에서 제거된 시점을 뒷받침할 근거가 부족합니다.`);
