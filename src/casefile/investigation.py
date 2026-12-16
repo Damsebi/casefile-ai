@@ -329,10 +329,16 @@ class Investigation:
         if goal["nextAfterStatementId"] not in self._notebook or (self._verdict and self._verdict["solved"]):
             return None
         if goal["timeRecordId"] not in self._notebook:
-            return GUIDANCE["pedestalNext"]
-        if RULES["footage"]["recordId"] not in self._notebook:
-            return GUIDANCE["footageNext"]
-        return None
+            step = GUIDANCE["pedestalNext"]
+        elif RULES["footage"]["recordId"] not in self._notebook:
+            step = GUIDANCE["footageNext"]
+        else:
+            return None
+        # A contradiction only if this session actually heard the denial before the admission, whatever the player claims.
+        order = list(self._notebook)
+        denial_id = RULES["initialStatementId"]
+        denied_first = denial_id in self._notebook and order.index(denial_id) < order.index(goal["nextAfterStatementId"])
+        return f"{GUIDANCE['entryConfirmed']['afterDenial' if denied_first else 'withoutDenial']} {step}"
 
     # The widget always shows the current step; the chat gets each step's guidance only once.
     def _chat_guidance(self) -> str | None:

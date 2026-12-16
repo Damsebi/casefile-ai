@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { build } from "esbuild";
 import { chromium } from "playwright-core";
-import { admission, challenge, createHarness, denial, ending, footageNext, pedestalNext } from "./harness.mjs";
+import { admission, challenge, createHarness, denial, ending, footageNext, footageNextAdmitted, pedestalNext, pedestalNextAdmitted } from "./harness.mjs";
 
 const turnLines = (frame) => frame.locator("#dialogue-log .turn-text").allTextContents();
 
@@ -234,5 +234,28 @@ test("footage path: pedestal time, sandboxed clip and E01 + E03 conclusion", { t
   await verdict.getByText("작업대 영상: 감지가 끊긴 순간 민재가 인장 위치로 손을 뻗어 들어 올립니다.").waitFor();
   assert.equal(await verdict.getByText(/출입 기록/).count(), 0);
   assert.deepEqual((await session.view()).notebook.map(({ id }) => id), ["E01", "E03"]);
+  assert.deepEqual(errors, []);
+});
+
+test("an admission without an earlier denial shows the entry as confirmed, not as a contradiction", { timeout: 30_000 }, async (t) => {
+  const { session, page, errors } = await openWidget(t);
+  const widget = page.frameLocator("#opening");
+  const guidance = widget.locator("#guidance");
+  await widget.getByRole("heading", { name: "닫힌 전시실의 인장" }).waitFor();
+  await widget.getByRole("button", { name: /출입 단말/ }).click();
+  await widget.getByRole("button", { name: "E02 실명 출입 기록" }).click();
+  await widget.getByRole("button", { pressed: true }).waitFor();
+
+  const admitted = await session.ask({ ...challenge, question: "출입 기록에 네가 18시 03분에 전시실에 들어갔다고 나와." });
+  assert.equal(admitted.structuredContent.feedback, pedestalNextAdmitted);
+  await guidance.getByText(pedestalNextAdmitted, { exact: true }).waitFor();
+  assert.deepEqual(await widget.locator(".note-id").allTextContents(), ["E02", "E05"]);
+
+  await widget.getByRole("button", { name: /^받침대 센서 확인/ }).click();
+  await guidance.getByText(footageNextAdmitted, { exact: true }).waitFor();
+  assert.equal((await session.ask()).structuredContent.feedback, footageNextAdmitted);
+  assert.equal((await session.ask()).structuredContent.feedback, undefined);
+  assert.equal(await guidance.textContent(), footageNextAdmitted);
+  assert.equal(await widget.getByText(/입실 모순/).count(), 0);
   assert.deepEqual(errors, []);
 });
