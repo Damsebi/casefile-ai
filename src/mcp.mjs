@@ -45,8 +45,10 @@ const replySchema = z.object({
   speaker: z.string(), text: z.string(), statementId: gameId.nullable(),
   mode: z.literal("compose").optional(), saidStatements: z.array(z.string()).optional(), direction: z.string().optional(),
 });
-// Pointing out an earlier denial, or asking why Minjae said it, regardless of how the chat model labels the intent.
-const confrontsLie = (question) => /거짓말|속였|말을?\s*바꿨|왜\s*그랬|왜\s*그렇게\s*말|(?:안\s*들어갔|들어가지\s*않았|들어간\s*적(?:이|은)?\s*없)[다었]?(?:고|며|다고|다며)/u.test(question);
+// Only phrases that hold an earlier statement against Minjae; "거짓말 말고 …" just prefixes another question.
+const confrontsLie = (question) => /(?:왜|어째서)\s*(?:그렇게\s*)?(?:거짓말|속였|그랬|말을?\s*바꿨|안\s*들어갔다|들어가지\s*않았다)|거짓말을?\s*(?:했|한|쳤|친|이었)|속였|말을?\s*바꿨|(?:안\s*들어갔|들어가지\s*않았|들어간\s*적(?:이|은)?\s*없)[다었]?(?:고|며|다고|다며)\s*(?:했|그랬|말했)/u.test(question);
+// A concrete question about a minute or the seal is answered as asked, even with a lie remark attached.
+const asksSpecific = (question, askedTime) => (askedTime !== undefined && /뭐|뭘|무엇|어디|행적/u.test(question)) || question.includes("인장");
 
 function toolResult(structuredContent, message) {
   return { structuredContent, content: message ? [{ type: "text", text: message }] : [] };
@@ -162,7 +164,7 @@ export function createMcpServer(sessions, widgetHtml) {
         "clarify_visit_time", "accuse_minjae", "review_evidence", "confront_lie", "other"])
         .describe("‘민재 심문’은 begin_interview, 행적·입실 여부 문의나 ‘5분엔 뭘 했지?’ 같은 시각별 행적 질문은 ask_whereabouts, 출입 기록이나 입퇴실 시각으로 입실 자체를 따지면 challenge_entry. ‘인장에 대해 아는 게 있어?’는 ask_about_seal. ‘네가 있을 때 인장이 있었어?’나 ‘인장을 봤다고 인정하면 되잖아’처럼 목격을 묻거나 따지면 ask_seal_during_visit. ‘너가 받침대 옆에 있을 때’처럼 직전 질문의 시각이나 위치만 보충하면 clarify_visit_time. ‘범인은 너야’는 accuse_minjae, 자료 확인 요청은 review_evidence. ‘왜 거짓말했어?’, ‘들어간 적 없다고 했잖아’, ‘그니까 왜 그랬냐고’처럼 민재가 앞서 한 말을 거짓말로 따지거나 그 이유를 추궁하면 confront_lie. 해당하지 않는 질문만 other."),
       claimId: z.literal("C01_ENTERED").nullable()
-        .describe("challenge_entry에서 플레이어가 민재의 전시실 입실을 명시적으로 주장하거나 그 입실 기록을 제시하며 따지는 경우 C01_ENTERED. 일반 질문, 인장 질문 속 입실 전제, 자료 열람은 null."),
+        .describe("challenge_entry나 confront_lie에서 플레이어가 민재의 전시실 입실을 명시적으로 주장하거나 그 입실 기록을 제시하며 따지는 경우 C01_ENTERED. 일반 질문, 인장 질문 속 입실 전제, 자료 열람은 null."),
       claimedEntryTime: z.string().regex(/^(?:[01]\d|2[0-3]):[0-5]\d$/).nullable()
         .describe("플레이어가 그 입실 주장에 직접 명시한 시각만 HH:mm으로 정규화합니다. 시각을 생략하면 null이며 다른 자료의 시각을 보충하지 마세요."),
     }),
@@ -173,8 +175,11 @@ export function createMcpServer(sessions, widgetHtml) {
     const { game, widgetKey } = requireSession(args, false);
     const question = args.question ?? "";
     const askedTime = readQuestionTime(question);
-    const intent = resolveDialogueIntent(args.intent, question, askedTime);
-    const { feedback, compose, ...reply } = game.ask({ ...args, intent, askedTime, confrontsLie: confrontsLie(question) });
+    const specific = asksSpecific(question, askedTime);
+    const intent = resolveDialogueIntent(args.intent === "confront_lie" && specific ? "other" : args.intent, question, askedTime);
+    const { feedback, compose, ...reply } = game.ask({
+      ...args, intent, askedTime, confrontsLie: !specific && confrontsLie(question),
+    });
     let message = `${reply.speaker}: “${reply.text}”`;
     if (compose) {
       Object.assign(reply, { mode: "compose", ...compose });

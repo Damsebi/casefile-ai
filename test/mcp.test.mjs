@@ -500,3 +500,46 @@ test("next-step guidance follows the held records and reaches the chat once per 
   assert.deepEqual(ids(await session.view()), ["E02", "E04", "E05", "E01", "E03"]);
   assert.equal((await session.submit(["E01", "E02"])).structuredContent.verdict.solved, true);
 });
+
+test("a lie remark attached to a concrete question leaves that question as asked", async (t) => {
+  const session = await (await createHarness(t)).open();
+  const sawSeal = "받침대 옆에 있었던 건 맞아요. 그때 인장을 봤는지까지는 말씀드리고 싶지 않아요.";
+  const leftAt = "그 시각에 전시실을 나간 것으로 출입 기록에 나와요.";
+  await session.inspect();
+  await session.ask();
+  await session.select();
+  await session.ask(challenge);
+  for (const intent of ["other", "ask_whereabouts", "confront_lie"]) {
+    assertReply(await session.ask({ intent, question: "거짓말 말고 6분에 뭐 했어?" }), null, leftAt);
+    assertReply(await session.ask({ intent, question: "왜 거짓말했어? 6분엔 뭘 했는데?" }), null, leftAt);
+  }
+  for (const intent of ["other", "ask_seal_during_visit", "confront_lie"]) {
+    assertReply(await session.ask({ intent, question: "거짓말 말고 인장 봤어?" }), null, sawSeal);
+  }
+  for (const question of ["거짓말 말고 똑바로 말해", "거짓말 말고 대답해"]) {
+    assert.equal((await session.ask({ intent: "other", question })).structuredContent.reply.mode, undefined);
+  }
+  assertComposed(await session.ask({ intent: "other", question: "근데 왜 거짓말했어?" }), afterDenial, [denial, admission]);
+  assert.deepEqual(ids(await session.view()), ["E02", "E04", "E05"]);
+});
+
+test("a lie confrontation that presents the log is judged as an entry challenge first", async (t) => {
+  const question = "출입 기록에 18시 03분 입실이라고 나와. 왜 안 들어갔다고 거짓말했어?";
+  const harness = await createHarness(t);
+  const claimed = await harness.open();
+  await claimed.inspect();
+  await claimed.select();
+  assertReply(await claimed.ask({ ...challenge, intent: "confront_lie", question }), "E05", admission, pedestalNext);
+  assert.deepEqual(ids(await claimed.view()), ["E02", "E05"]);
+
+  const unclear = await harness.open();
+  await unclear.inspect();
+  assertReply(await unclear.ask(), "E04", denial);
+  await unclear.select();
+  assertReply(await unclear.ask({ intent: "confront_lie", question, claimId: null, claimedEntryTime: null }), "E04", denial, claimMismatch);
+  assert.equal((await unclear.view()).selectedEvidenceId, null);
+  assertComposed(await unclear.ask({ intent: "confront_lie", question }), "거짓말한 적 없어요. 그 시간에는 전시실에 들어가지 않았다고 말씀드렸잖아요.", [denial]);
+  await unclear.select();
+  assertReply(await unclear.ask({ ...challenge, intent: "confront_lie", question }), "E05", admission, pedestalNext);
+  assert.deepEqual(ids(await unclear.view()), ["E02", "E04", "E05"]);
+});

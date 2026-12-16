@@ -111,6 +111,8 @@ export class Investigation {
     }
     // Before the admission a challenge with the log must stay a challenge so E05 can still be unlocked.
     if (confrontsLie && (this.#admittedEntry || intent !== "challenge_entry")) intent = "confront_lie";
+    // Presenting the log before the admission is judged as a challenge first, so the chance to unlock E05 is not lost.
+    if (intent === "confront_lie" && !this.#admittedEntry && presentedId === rules.challenge.evidenceId) intent = "challenge_entry";
     this.#discussingSeal = intent === "ask_about_seal" || intent === "ask_seal_during_visit";
 
     let shortReply;
