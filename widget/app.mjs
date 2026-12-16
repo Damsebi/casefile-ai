@@ -12,6 +12,10 @@ const footagePlay = byId("footage-play");
 let frameIndex = 0;
 let playTimer;
 const evidenceOptions = byId("evidence-options");
+const dialogueLog = byId("dialogue-log");
+// Confirmed turns in order; each is fetched once by its sequence number, whichever widget is showing the session.
+let turns = [];
+let loadingTurns = false;
 const form = byId("conclusion-form");
 const removedAt = byId("removed-at");
 const submit = byId("submit-conclusion");
@@ -59,6 +63,7 @@ function setControls() {
   videoPanel.disabled = !snapshot;
   footageSearch.disabled = acting || !footageTime.value;
   for (const button of evidenceOptions.querySelectorAll("button")) button.disabled = acting;
+  for (const button of dialogueLog.querySelectorAll("button")) button.disabled = acting;
   submit.disabled = !snapshot || acting || basis.size === 0 || Boolean(snapshot.verdict?.solved);
 }
 
@@ -128,6 +133,64 @@ function renderConclusion({ scene, notebook, verdict }) {
   form.hidden = Boolean(verdict?.solved);
 }
 
+function renderDialogue() {
+  const referenced = snapshot?.referencedTurnId ?? null;
+  const seqOf = new Map(turns.map((turn) => [turn.id, turn.seq]));
+  byId("dialogue-count").textContent = turns.length;
+  byId("dialogue-empty").hidden = turns.length > 0;
+  byId("dialogue-hint").textContent = referenced
+    ? "선택한 발언을 다음 질문에 한 번 인용합니다. 증거 선택과는 따로 전달됩니다."
+    : "발언을 고르면 다음 질문에 인용합니다. 증거 선택과는 따로 전달됩니다.";
+  dialogueLog.replaceChildren(...turns.map((turn) => {
+    const item = byId("turn-template").content.cloneNode(true);
+    const question = turn.question.trim();
+    item.querySelector(".turn").dataset.id = turn.id;
+    item.querySelector(".turn-question").hidden = !question;
+    item.querySelector(".turn-question-text").textContent = question;
+    item.querySelector(".turn-speaker").textContent = turn.speaker;
+    item.querySelector(".turn-text").textContent = `“${turn.text}”`;
+    item.querySelector(".turn-meta").textContent = [
+      `${turn.seq}번`,
+      turn.presentedEvidenceId && `제시 ${turn.presentedEvidenceId}`,
+      turn.referencedTurnId && `${seqOf.get(turn.referencedTurnId) ?? "이전"}번 발언 인용`,
+      turn.statementId && `${turn.statementId} 연결`,
+    ].filter(Boolean).join(" · ");
+    const quote = item.querySelector(".turn-quote");
+    const selected = referenced === turn.id;
+    quote.dataset.id = turn.id;
+    quote.setAttribute("aria-pressed", String(selected));
+    quote.setAttribute("aria-label", `${turn.seq}번 발언 ${selected ? "인용 취소" : "인용"}`);
+    quote.textContent = selected ? "인용 취소" : "인용";
+    return item;
+  }));
+}
+
+async function syncDialogue() {
+  if (!snapshot || !access || loadingTurns) return;
+  const npcId = snapshot.scene.npc.id;
+  const lastSeq = turns.at(-1)?.seq ?? 0;
+  if ((snapshot.dialogueTurns?.[npcId] ?? 0) <= lastSeq) return;
+  const requested = access;
+  loadingTurns = true;
+  try {
+    const result = await app.callServerTool({
+      name: "casefile_read_dialogue", arguments: { ...requested, npcId, afterSeq: lastSeq },
+    }, { timeout: 10_000 });
+    if (access !== requested || result.isError) return;
+    for (const turn of result.structuredContent?.turns ?? []) {
+      if (turn.seq > (turns.at(-1)?.seq ?? 0)) turns.push(turn);
+    }
+    renderDialogue();
+    setControls();
+  } catch {
+    // The next refresh asks again from the last turn shown.
+    return;
+  } finally {
+    loadingTurns = false;
+  }
+  void syncDialogue();
+}
+
 function render(next) {
   if (snapshot && next.revision <= snapshot.revision) return;
   const wasSelected = snapshot?.selectedEvidenceId;
@@ -172,8 +235,11 @@ function render(next) {
   byId("guidance").hidden = !next.guidance;
   byId("guidance").textContent = next.guidance ?? "";
   renderConclusion(next);
+  byId("dialogue-npc").textContent = scene.npc.name;
+  renderDialogue();
   if (wasSelected && !selectedEvidenceId) status.textContent = "채팅에서 민재에게 질문할 수 있습니다.";
   setControls();
+  void syncDialogue();
 }
 
 async function call(name, args = {}) {
@@ -205,6 +271,7 @@ async function refresh() {
   refreshing = true;
   try {
     await call("casefile_view");
+    await syncDialogue();
     connection.hidden = true;
   } catch {
     connection.textContent = "수사 노트를 새로 불러오지 못했습니다. 연결을 다시 확인하는 중입니다.";
@@ -245,6 +312,12 @@ evidenceOptions.addEventListener("click", (event) => {
   act("casefile_select_evidence", { evidenceId: snapshot.selectedEvidenceId === id ? null : id },
     () => snapshot.selectedEvidenceId ? "증거를 선택했습니다. 채팅에서 민재에게 질문하세요." : "제시할 증거가 선택되지 않았습니다.");
 });
+dialogueLog.addEventListener("click", (event) => {
+  const id = event.target.closest("button")?.dataset.id;
+  if (!id) return;
+  act("casefile_reference_turn", { npcId: snapshot.scene.npc.id, turnId: snapshot.referencedTurnId === id ? null : id },
+    () => snapshot.referencedTurnId ? "발언을 선택했습니다. 채팅에서 민재에게 질문하면 함께 인용합니다." : "인용할 발언이 선택되지 않았습니다.");
+});
 byId("basis-options").addEventListener("change", ({ target }) => {
   if (target.checked) basis.add(target.value);
   else basis.delete(target.value);
@@ -282,6 +355,7 @@ app.ontoolresult = ({ structuredContent, _meta }) => {
   if (!structuredContent?.sessionId || !_meta?.widgetKey || !_meta?.snapshot) return;
   if (access?.sessionId !== structuredContent.sessionId) {
     snapshot = undefined;
+    turns = [];
     basis.clear();
     form.reset();
     clearTimeout(playTimer);

@@ -52,7 +52,7 @@ test("start loads local settings, waits for tunnel readiness, and closes MCP whe
   const launcherTest = await setup(t);
   await launcherTest.write(".env.local", [
     "CASEFILE_TUNNEL_ID=tunnel_test", `CASEFILE_TUNNEL_KEY=${fakeKey}`,
-    "CASEFILE_PORT=0", "CASEFILE_TUNNEL_HEALTH_PORT=0",
+    "CASEFILE_PORT=0", "CASEFILE_TUNNEL_HEALTH_PORT=0", "CASEFILE_DB=:memory:",
   ].join("\n"));
   // Using Node as the executable lets this stand in for `tunnel-client run` on any platform.
   await launcherTest.write("run", `

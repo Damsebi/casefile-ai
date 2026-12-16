@@ -2,7 +2,9 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { build } from "esbuild";
 import { chromium } from "playwright-core";
-import { admission, challenge, createHarness, denial, ending, footageNext, pedestalNext } from "./harness.mjs";
+import { admission, challenge, createHarness, denial, ending, footageNext, footageNextAdmitted, pedestalNext, pedestalNextAdmitted } from "./harness.mjs";
+
+const turnLines = (frame) => frame.locator("#dialogue-log .turn-text").allTextContents();
 
 async function openWidget(t) {
   const harness = await createHarness(t);
@@ -102,6 +104,14 @@ test("pinned and inline follow-up widgets render the same chat session", { timeo
   assert.equal(after.structuredContent.feedback, pedestalNext);
   await widget.getByText(pedestalNext, { exact: true }).waitFor();
 
+  // A general answer leaves the notebook as it is, yet the pinned widget shows the new turn.
+  const general = await session.ask({ intent: "other", question: "6분엔 뭘 했어?" });
+  assert.deepEqual(general._meta.snapshot.notebook.map(({ id }) => id), ["E02", "E04", "E05"]);
+  await widget.locator("#dialogue-log .turn-text").filter({ hasText: general.structuredContent.reply.text }).waitFor();
+  const stored = (await session.dialogue()).map(({ text }) => `“${text}”`);
+  assert.deepEqual(stored, [`“${denial}”`, `“${admission}”`, `“${general.structuredContent.reply.text}”`]);
+  assert.deepEqual(await turnLines(widget), stored);
+
   await page.setViewportSize({ width: 360, height: 900 });
   assert.equal(await widget.locator("html").evaluate((html) => html.scrollWidth <= html.clientWidth), true);
   await widget.getByRole("button", { name: "고정 해제" }).click();
@@ -122,9 +132,18 @@ test("pinned and inline follow-up widgets render the same chat session", { timeo
   const latest = page.frameLocator("#latest");
   await latest.getByText(admission, { exact: true }).waitFor();
   assert.deepEqual(await latest.locator(".note-id").allTextContents(), ["E02", "E04", "E05"]);
+  // Opened from an older result, the new widget still catches up to every confirmed turn, once and in order.
+  await latest.locator("#dialogue-log .turn-text").filter({ hasText: general.structuredContent.reply.text }).waitFor();
+  assert.deepEqual(await turnLines(latest), stored);
+  assert.deepEqual(await turnLines(page.frameLocator("#opening")), stored);
   await latest.getByRole("button", { name: "E02 실명 출입 기록" }).click();
   await latest.getByRole("button", { pressed: true }).waitFor();
   assert.equal((await session.view()).selectedEvidenceId, "E02");
+  // Quoting a past line is a separate choice from the evidence for the next question.
+  await latest.getByRole("button", { name: "1번 발언 인용", exact: true }).click();
+  await latest.getByRole("button", { name: "1번 발언 인용 취소", exact: true }).waitFor();
+  const quoting = await session.view();
+  assert.deepEqual([quoting.referencedTurnId, quoting.selectedEvidenceId], [(await session.dialogue())[0].id, "E02"]);
 
   // The conclusion's basis checkboxes are independent of the evidence chosen for the next question.
   const verdict = latest.locator("#verdict");
@@ -215,5 +234,28 @@ test("footage path: pedestal time, sandboxed clip and E01 + E03 conclusion", { t
   await verdict.getByText("작업대 영상: 감지가 끊긴 순간 민재가 인장 위치로 손을 뻗어 들어 올립니다.").waitFor();
   assert.equal(await verdict.getByText(/출입 기록/).count(), 0);
   assert.deepEqual((await session.view()).notebook.map(({ id }) => id), ["E01", "E03"]);
+  assert.deepEqual(errors, []);
+});
+
+test("an admission without an earlier denial shows the entry as confirmed, not as a contradiction", { timeout: 30_000 }, async (t) => {
+  const { session, page, errors } = await openWidget(t);
+  const widget = page.frameLocator("#opening");
+  const guidance = widget.locator("#guidance");
+  await widget.getByRole("heading", { name: "닫힌 전시실의 인장" }).waitFor();
+  await widget.getByRole("button", { name: /출입 단말/ }).click();
+  await widget.getByRole("button", { name: "E02 실명 출입 기록" }).click();
+  await widget.getByRole("button", { pressed: true }).waitFor();
+
+  const admitted = await session.ask({ ...challenge, question: "출입 기록에 네가 18시 03분에 전시실에 들어갔다고 나와." });
+  assert.equal(admitted.structuredContent.feedback, pedestalNextAdmitted);
+  await guidance.getByText(pedestalNextAdmitted, { exact: true }).waitFor();
+  assert.deepEqual(await widget.locator(".note-id").allTextContents(), ["E02", "E05"]);
+
+  await widget.getByRole("button", { name: /^받침대 센서 확인/ }).click();
+  await guidance.getByText(footageNextAdmitted, { exact: true }).waitFor();
+  assert.equal((await session.ask()).structuredContent.feedback, footageNextAdmitted);
+  assert.equal((await session.ask()).structuredContent.feedback, undefined);
+  assert.equal(await guidance.textContent(), footageNextAdmitted);
+  assert.equal(await widget.getByText(/입실 모순/).count(), 0);
   assert.deepEqual(errors, []);
 });
